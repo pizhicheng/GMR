@@ -10,7 +10,39 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import traceback
+
+LOG_NAME = "gmr-startup.log"
+
+
+def _log_path() -> str:
+    """启动日志：优先数据根目录，不可写则退到 LOCALAPPDATA。
+
+    双击运行时如果窗口一闪而过，这里会留下证据（这也是排查"没反应"最有效的手段）。
+    """
+    candidates = []
+    try:
+        candidates.append(_base_dir())
+    except Exception:
+        pass
+    local = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    candidates.append(os.path.join(local, "GMR"))
+    for d in candidates:
+        try:
+            os.makedirs(d, exist_ok=True)
+            return os.path.join(d, LOG_NAME)
+        except OSError:
+            continue
+    return os.path.join(os.getcwd(), LOG_NAME)
+
+
+def _log(msg: str) -> None:
+    try:
+        with open(_log_path(), "a", encoding="utf-8") as fh:
+            fh.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+    except Exception:
+        pass
 
 
 def _base_dir() -> str:
@@ -34,6 +66,7 @@ def _pick_data_dir() -> str:
 
 
 def _fail(msg: str) -> None:
+    _log("FAIL " + msg.replace("\n", " | "))
     print("\n" + "=" * 60)
     print(msg)
     print("=" * 60)
@@ -46,7 +79,11 @@ def _fail(msg: str) -> None:
 
 
 def main() -> None:
+    _log(f"start frozen={getattr(sys, 'frozen', False)} exe={sys.executable} "
+         f"cwd={os.getcwd()} argv={sys.argv[1:]}")
+
     data = _pick_data_dir()
+    _log(f"data_dir={data}")
     try:
         os.makedirs(data, exist_ok=True)
     except OSError as exc:

@@ -1,4 +1,4 @@
-# Python
+﻿# Python
 __pycache__/
 *.py[cod]
 .venv/
@@ -7,7 +7,7 @@ venv/
 
 # 打包产物（体积大，不进仓库）
 dist/
-build/gmr/
+build/gmr*/
 release/
 out/
 *.exe
@@ -36,3 +36,5 @@ exe-run.*.txt
 .DS_Store
 Thumbs.db
 *.log
+*.err.txt
+*.out.txt

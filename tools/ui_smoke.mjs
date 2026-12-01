@@ -128,10 +128,25 @@ if (hasMats) {
   check('五张卡片', (screen.match(/class="kind /g) || []).length === 5);
   check('每类用途', screen.includes('算 Intake 行') && screen.includes('算 Supply 行'));
   check('示例数据入口', screen.includes('先看示例'));
+  // 回归：没导入数据时不能有任何「已导入」
+  check('未导入状态正确', !screen.includes('已导入'),
+        `出现 ${(screen.match(/已导入/g) || []).length} 处「已导入」`);
 } else {
   check('错误标题', screen.includes('这次没能算出来'));
   check('重试按钮', screen.includes('重试'));
   check('示例数据入口', screen.includes('用示例数据试用'));
+}
+
+/* ---------------- 导入页（有数据时回到状态页）---------------- */
+if (hasMats) {
+  APP.S.view = 'import';
+  APP.render();
+  const impHtml = grab();
+  check('导入页显示已导入', impHtml.includes('已导入'), '未找到「已导入」');
+  check('导入页无未导入', !impHtml.includes('未导入'),
+        `出现 ${(impHtml.match(/未导入/g) || []).length} 处「未导入」`);
+  APP.S.view = 'results';
+  APP.render();
 }
 
 /* ---------------- 修改模式 ---------------- */

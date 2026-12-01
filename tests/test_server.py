@@ -98,6 +98,12 @@ class TestHttpServer(unittest.TestCase):
         self.assertEqual(len(d["missing"]), 5)
         self.assertEqual(d["materials"], [])
         self.assertTrue(d["data_dir"])
+        # 回归：没导入时，服务端也会给一份诊断，但不能被当成"已导入"
+        self.assertEqual(len(d["reports"]), 5)
+        for r in d["reports"]:
+            self.assertEqual(r["level"], "missing", r)
+            self.assertFalse(r["present"], r)
+            self.assertEqual(r["file"], "", r)
 
     def test_02_upload_all_five(self):
         for kind in KINDS:

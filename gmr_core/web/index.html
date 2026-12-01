@@ -645,12 +645,15 @@ function renderImport(d){
     const r = reports[x.k] || null;
     const f = files[x.k] || null;
     const name = (r && r.file) || (f && f.name) || '';
-    const lv = r ? (r.level === 'info' ? 'ok' : r.level) : (name ? 'ok' : 'missing');
+    // 只有真的读到文件才算已导入：服务端对缺失的类型也会给一份空报告，
+    // 不能拿 report.level（空报告是 missing）当"已导入"。
+    const lv = name ? (r && r.level === 'info' ? 'ok' : (r ? r.level : 'ok')) : 'missing';
     const cls = lv === 'ok' ? 'ok' : lv === 'missing' ? '' : (lv === 'block' ? 'bad' : 'warn');
-    const pill = lv === 'ok' ? '<span class="pill ok">✓ 已导入</span>'
-      : lv === 'missing' ? '<span class="pill gray">未导入</span>'
-      : lv === 'block' ? '<span class="pill bad">阻断</span>'
-      : '<span class="pill warn">有告警</span>';
+    const pill = lv === 'missing'
+      ? '<span class="pill gray">未导入</span>'
+      : lv === 'block' ? '<span class="pill bad">已导入 · 阻断</span>'
+      : lv === 'warn' ? '<span class="pill warn">已导入 · 有告警</span>'
+      : '<span class="pill ok">✓ 已导入</span>';
     const meta = [];
     if (r && r.file){
       if (r.sheet) meta.push(`工作表 <b>${esc(r.sheet)}</b>`);

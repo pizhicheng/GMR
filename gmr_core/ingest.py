@@ -77,6 +77,9 @@ class Diag:
 
     @property
     def level(self) -> str:
+        # 没有文件就是 missing —— 否则界面会把空报告当成"已导入"（试过，会被用户抓到）
+        if not self.path or not os.path.exists(self.path):
+            return "missing"
         lv = [p.level for p in self.problems] + \
              (["block"] if self.missing else [])
         for cand in ("block", "warn", "info"):
@@ -89,8 +92,9 @@ class Diag:
             size = self.size or os.path.getsize(self.path)
         except OSError:
             size = self.size
+        present = bool(self.path) and os.path.exists(self.path)
         return {
-            "file": os.path.basename(self.path),
+            "file": os.path.basename(self.path) if present else "",
             "kind": self.kind,
             "label": KIND_LABEL.get(self.kind, "未识别"),
             "sheet": self.sheet,
@@ -100,6 +104,7 @@ class Diag:
             "missing": self.missing,
             "notes": self.notes,
             "level": self.level,
+            "present": present,
             "size": size,
             "problems": [p.as_dict() for p in self.problems],
         }

@@ -6,10 +6,11 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[('gmr_core/web', 'gmr_core/web'), ('config', 'config')],
-    hiddenimports=['openpyxl', 'openpyxl.styles', 'openpyxl.cell'],
+    hiddenimports=['openpyxl', 'openpyxl.styles', 'openpyxl.cell',
+                   'gmr_core.demo', 'tkinter', 'tkinter.filedialog'],
     hookspath=[],
     runtime_hooks=[],
-    excludes=['tkinter', 'matplotlib', 'numpy', 'pandas', 'PyQt5', 'PySide6'],
+    excludes=['matplotlib', 'numpy', 'pandas', 'PyQt5', 'PySide6'],
 )
 pyz = PYZ(a.pure, a.zipped_data)
 

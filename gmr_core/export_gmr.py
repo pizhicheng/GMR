@@ -5,102 +5,238 @@
     2. 把算出来的 Order / Intake / Supply / Shortage 写回对应行；
     3. 更新 Stock / FO shortage / Open PO / Total shortage 四个汇总数；
     4. 人工组（越南版）的行不覆盖 —— 那是业务手工填的。
+
+v1.1 修正：sheet 名、四个汇总列、周列、P/N 列、行标签列全部改成**按内容定位**。
+原来写死 `WK47 GMR` 与第 19–23 列，到第 48 周就会 KeyError。
 """
 from __future__ import annotations
 
 import os
 import shutil
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 import openpyxl
-from openpyxl.utils import get_column_letter
 
 from .engine import GmrResult
-from .normalize import norm_12nc, split_pns
+from .normalize import norm_12nc, norm_text, split_pns
 from .week import WeekKey, parse_week
 
-__all__ = ["export_gmr"]
+__all__ = ["ExportReport", "export_gmr", "pick_gmr_sheet"]
 
-_LABEL_COL = 23
-_COL_STOCK, _COL_FO, _COL_OPENPO, _COL_TOTAL = 19, 20, 21, 22
-_FIRST_WEEK_COL = 24
+_LABELS = ("Order", "Intake", "Supply", "Shortage")
+_SUMMARY_FIELDS = {
+    "stock": ("STOCK", "库存"),
+    "fo": ("FO SHORTAGE", "FO 缺", "FO缺"),
+    "openpo": ("OPEN PO", "在途"),
+    # 注意：不能放裸 "TOTAL"，会误命中 TOTAL USAGE（第 8 列）
+    "total": ("TOTAL SHORTAGE", "TOTAL SHORT", "合计缺口"),
+}
+
+
+@dataclass
+class ExportReport:
+    out_path: str = ""
+    sheet: str = ""
+    written: int = 0
+    skipped_manual: int = 0
+    diffs: int = 0
+    missing_weeks: int = 0
+    problems: List[str] = field(default_factory=list)
+
+    def __iter__(self):          # 兼容旧调用：for msg in report
+        return iter(self.problems)
+
+    def as_dict(self) -> dict:
+        return {"out": self.out_path, "sheet": self.sheet, "written": self.written,
+                "skipped_manual": self.skipped_manual, "diffs": self.diffs,
+                "missing_weeks": self.missing_weeks, "problems": self.problems}
+
+
+def pick_gmr_sheet(wb, preferred: Optional[str] = None) -> Optional[str]:
+    """挑出 GMR 数据 sheet：优先当日周的名字，其次任意 *GMR*，最后看周列。"""
+    names = list(wb.sheetnames)
+    if preferred and preferred in names:
+        return preferred
+    for n in names:
+        if "gmr" in n.lower():
+            return n
+    # 退而求其次：第 1 行里有可解析的周列
+    for n in names:
+        ws = wb[n]
+        try:
+            row = next(ws.iter_rows(min_row=1, max_row=1, max_col=min(ws.max_column or 0, 400),
+                                    values_only=True))
+        except StopIteration:
+            continue
+        if sum(1 for v in row if parse_week(v)) >= 4:
+            return n
+    return None
 
 
 def _week_columns(ws) -> Dict[WeekKey, int]:
     out: Dict[WeekKey, int] = {}
-    c = _FIRST_WEEK_COL
-    while c <= ws.max_column:
-        w = parse_week(ws.cell(row=1, column=c).value)
-        if w:
-            out[w] = c
-        c += 1
+    try:
+        row = next(ws.iter_rows(min_row=1, max_row=1,
+                                max_col=min(ws.max_column or 0, 800), values_only=True))
+    except StopIteration:
+        return out
+    for i, h in enumerate(row):
+        w = parse_week(h)
+        if w and w not in out:
+            out[w] = i + 1
     return out
 
 
+def _find_label_col(ws) -> Optional[int]:
+    width = min(ws.max_column or 0, 80)
+    for r in range(1, min(ws.max_row or 0, 60) + 1):
+        for c in range(1, width + 1):
+            v = norm_text(ws.cell(row=r, column=c).value)
+            if v in _LABELS:
+                # 同一列下面还要有 Shortage
+                if any(norm_text(ws.cell(row=r + k, column=c).value) == "Shortage"
+                       for k in range(1, 40)):
+                    return c
+    return None
+
+
+def _find_header_row(ws, label_col: int, pn_col: Optional[int]) -> int:
+    """表头行 = P/N 列中第一个有文字的行（通常第 1 行）。"""
+    if pn_col:
+        for r in range(1, min(ws.max_row or 0, 30) + 1):
+            if norm_text(ws.cell(row=r, column=pn_col).value):
+                return r
+    return 1
+
+
+def _col_by_header(ws, header_row: int, aliases, limit: int = 80) -> Optional[int]:
+    """按表头文字找列：精确 > 前缀 > 包含。
+
+    精确优先很重要：'Total shortage' 不能被别名 'TOTAL' 抢到 'Total Usage'。
+    """
+    cells = []
+    for c in range(1, min(ws.max_column or 0, limit) + 1):
+        hn = norm_text(ws.cell(row=header_row, column=c).value).upper().replace("\n", "")
+        if hn:
+            cells.append((c, hn))
+    upper = [a.upper() for a in aliases]
+    for c, hn in cells:
+        if hn in upper:
+            return c
+    for c, hn in cells:
+        if any(hn.startswith(a) for a in upper if len(a) >= 3):
+            return c
+    for c, hn in cells:
+        if any(a in hn for a in upper if len(a) >= 4):
+            return c
+    return None
+
+
 def export_gmr(result: GmrResult, template_path: str, out_path: str,
-               sheet: str = "WK47 GMR") -> List[str]:
-    """把计算结果写回 GMR 模板。返回告警列表（如模板缺某物料行）。"""
-    problems: List[str] = []
+               sheet: Optional[str] = None) -> ExportReport:
+    """把计算结果写回 GMR 模板。返回 ExportReport（problems 为人类可读的中文提示）。"""
+    rep = ExportReport(out_path=out_path)
+    if not template_path or not os.path.exists(template_path):
+        raise FileNotFoundError(f"找不到 GMR 模板：{template_path}")
+    if not result or not result.plans:
+        raise ValueError("没有可导出的计算结果")
+
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     shutil.copyfile(template_path, out_path)
 
     wb = openpyxl.load_workbook(out_path)
-    ws = wb[sheet]
-    cols = _week_columns(ws)
+    try:
+        name = pick_gmr_sheet(wb, sheet)
+        if name is None:
+            raise ValueError("模板里找不到 GMR 数据表（sheet 名里没有 GMR，第 1 行也没有周列）")
+        rep.sheet = name
+        ws = wb[name]
 
-    missing_weeks = [w for w in result.weeks if w not in cols]
-    if missing_weeks:
-        problems.append(
-            "模板缺少周列：%s（请先用本周 GMR 表做模板）"
-            % ", ".join(w.iso() for w in missing_weeks[:5]))
-    extra_weeks = [w for w in cols if w not in result.weeks]
-    if extra_weeks:
-        problems.append("模板有本周无数据的周列（保留原值）：%s"
-                        % ", ".join(w.iso() for w in extra_weeks[:5]))
+        cols = _week_columns(ws)
+        if not cols:
+            raise ValueError(f"模板 sheet「{name}」第 1 行没有可识别的周列")
+        missing_weeks = [w for w in result.weeks if w not in cols]
+        rep.missing_weeks = len(missing_weeks)
+        if missing_weeks:
+            rep.problems.append(
+                "模板缺少周列 %s%s（其余周照常写入）"
+                % ("、".join(w.gmr() for w in missing_weeks[:5]),
+                   " 等" if len(missing_weeks) > 5 else ""))
+        extra = [w for w in cols if w not in result.weeks]
+        if extra:
+            rep.problems.append("模板有 %d 个周列本周没有数据（保留原值）" % len(extra))
 
-    # 模板里的物料行索引
-    row_index: Dict[str, int] = {}
-    for r in range(2, ws.max_row + 1):
-        if str(ws.cell(row=r, column=_LABEL_COL).value).strip() != "Order":
-            continue
-        pns = split_pns(ws.cell(row=r, column=5).value)
-        pn = pns[0] if pns else ""
-        ph = norm_12nc(ws.cell(row=r, column=11).value)
-        row_index[f"{pn}|{ph}"] = r
+        label_col = _find_label_col(ws)
+        if label_col is None:
+            raise ValueError("模板里找不到 Order/Intake/Supply/Shortage 行标签列")
+        pn_col = _col_by_header(ws, 1, ("P/N", "PN"))
+        if pn_col is None:
+            pn_col = 5
+        ph_col = _col_by_header(ws, 1, ("PH-12NC", "PH 12NC"))
+        if ph_col is None:
+            ph_col = 11
 
-    written = skipped_manual = 0
-    diffs = 0
-    for plan in result.plans:
-        key = plan.material.key
-        r = row_index.get(key)
-        if r is None:
-            problems.append(f"模板中找不到物料行：{key}")
-            continue
-        if plan.manual:
-            # 越南版：保留人工填写的四个数，只在缺省时补汇总
-            skipped_manual += 1
-            continue
+        # 汇总四列：按表头文字找，找不到再用旧布局兜底
+        summary: Dict[str, Optional[int]] = {}
+        for key, aliases in _SUMMARY_FIELDS.items():
+            summary[key] = _col_by_header(ws, 1, aliases, limit=label_col or 40)
+        if all(v is None for v in summary.values()):
+            summary = {"stock": 19, "fo": 20, "openpo": 21, "total": 22}
+            rep.problems.append("模板第 1 行没有 Stock/FO/Open PO/Total 表头，"
+                                "按旧布局写到第 19–22 列")
 
-        for offset, series in enumerate((plan.order, plan.intake, plan.supply, plan.shortage)):
-            rr = r + offset
-            for w, qty in series.items():
-                c = cols.get(w)
-                if c:
+        # 物料行索引（P/N + PH-12NC）
+        row_index: Dict[str, int] = {}
+        for r in range(1, (ws.max_row or 0) + 1):
+            if norm_text(ws.cell(row=r, column=label_col).value) != "Order":
+                continue
+            pns = split_pns(ws.cell(row=r, column=pn_col).value)
+            pn = pns[0] if pns else ""
+            ph = norm_12nc(ws.cell(row=r, column=ph_col).value)
+            row_index[f"{pn}|{ph}"] = r
+
+        for plan in result.plans:
+            r = row_index.get(plan.material.key)
+            if r is None:
+                rep.problems.append(f"模板里找不到物料行：{plan.material.key}")
+                continue
+            if plan.manual:
+                rep.skipped_manual += 1
+                continue
+            labels = [norm_text(ws.cell(row=r + k, column=label_col).value)
+                      for k in range(4)]
+            if labels != list(_LABELS):
+                rep.problems.append(
+                    f"{plan.material.key} 的第 {r} 行下面不是连续的 Order/Intake/Supply/Shortage，已跳过")
+                continue
+
+            for offset, series in enumerate((plan.order, plan.intake,
+                                             plan.supply, plan.shortage)):
+                rr = r + offset
+                for w, qty in series.items():
+                    c = cols.get(w)
+                    if not c:
+                        continue
                     old = ws.cell(row=rr, column=c).value
-                    if (isinstance(old, (int, float)) and abs(old - qty) > 0.5) or \
-                       (old in (None, "") and qty):
-                        diffs += 1
+                    if isinstance(old, (int, float)) and abs(old - qty) > 0.5:
+                        rep.diffs += 1
+                    elif old in (None, "") and qty:
+                        rep.diffs += 1
                     ws.cell(row=rr, column=c).value = round(qty, 2) if qty else None
 
-        ws.cell(row=r, column=_COL_STOCK).value = plan.stock
-        ws.cell(row=r, column=_COL_FO).value = round(plan.fo_shortage, 2)
-        ws.cell(row=r, column=_COL_OPENPO).value = round(plan.open_po, 2)
-        ws.cell(row=r, column=_COL_TOTAL).value = round(plan.total_shortage, 2)
-        written += 1
+            for key, val in (("stock", plan.stock), ("fo", plan.fo_shortage),
+                             ("openpo", plan.open_po), ("total", plan.total_shortage)):
+                c = summary.get(key)
+                if c:
+                    ws.cell(row=r, column=c).value = round(float(val), 2)
+            rep.written += 1
 
-    wb.save(out_path)
-    wb.close()
+        wb.save(out_path)
+    finally:
+        wb.close()
 
-    problems.append(f"已写入 {written} 组物料，跳过人工组 {skipped_manual} 组，"
-                    f"与模板原值不同的格数 {diffs}（自动值与人工维护值有差异属预期，需人工确认）")
-    return problems
+    rep.problems.append(
+        f"已写入 {rep.written} 组物料，跳过人工组 {rep.skipped_manual} 组，"
+        f"与模板原值不同的格数 {rep.diffs}（自动值与人工维护值有差异属预期，需人工确认）")
+    return rep

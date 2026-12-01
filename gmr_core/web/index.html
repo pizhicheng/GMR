@@ -6,490 +6,1780 @@
 <title>GMR 供需管理</title>
 <style>
 :root{
-  --navy:#0f2740; --line:#d8e0e8; --bg:#f2f5f8; --fg:#1b2733;
-  --muted:#68788a; --red:#c0392b; --green:#1f8a5b;
+  --navy:#0f2740; --navy2:#17395c; --line:#dfe6ee; --line2:#eef2f7;
+  --bg:#f4f7fa; --panel:#fff; --fg:#1b2733; --muted:#65788c;
+  --red:#bf3a2b; --redbg:#fdecea; --green:#1a7f55; --greenbg:#e9f7f0;
+  --amber:#a86a13; --amberbg:#fdf4e3; --blue:#2f7fbe; --bluebg:#eaf4fc;
+  --r:10px; --shadow:0 2px 10px rgba(15,39,64,.07);
 }
-*{box-sizing:border-box;}
-html,body{margin:0;height:100%;}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
 body{
   background:var(--bg); color:var(--fg);
-  font:13px/1.5 -apple-system,"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif;
+  font:13.5px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif;
   display:flex; flex-direction:column; height:100vh; overflow:hidden;
+  -webkit-font-smoothing:antialiased;
 }
-/* 顶栏 */
-header{
-  background:var(--navy); color:#fff; padding:10px 18px;
-  display:flex; align-items:center; gap:14px; flex-wrap:wrap; z-index:30;
-  box-shadow:0 2px 8px rgba(15,39,64,.18);
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--blue); outline-offset:2px}
+.hide{display:none !important}
+
+/* ---------- 顶栏 ---------- */
+header.top{
+  background:linear-gradient(180deg,var(--navy),var(--navy2)); color:#fff;
+  padding:9px 16px; display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+  z-index:40; box-shadow:0 2px 10px rgba(15,39,64,.22); flex:0 0 auto;
 }
-header h1{font-size:15px; margin:0; font-weight:600; letter-spacing:.5px; white-space:nowrap;}
-.kpi{display:flex; gap:16px; margin-left:4px;}
-.kpi div{font-size:11px; color:#a9c2d8;}
-.kpi b{display:block; font-size:14px; color:#fff; font-weight:600;}
-.spacer{flex:1;}
-button, select{
-  font:inherit; border-radius:6px; border:1px solid rgba(255,255,255,.25);
+.brand{display:flex; align-items:center; gap:9px; min-width:0}
+.logo{width:26px;height:26px;border-radius:7px;background:#2f88c9;display:grid;place-items:center;
+  font-size:13px;font-weight:700;letter-spacing:.5px;flex:0 0 26px;color:#fff}
+.brand h1{font-size:14.5px;margin:0;font-weight:600;white-space:nowrap;letter-spacing:.3px}
+.brand .sub{font-size:10.5px;color:#9fbcd6;white-space:nowrap}
+.spacer{flex:1}
+.btn{
+  border-radius:8px; border:1px solid rgba(255,255,255,.22);
   background:rgba(255,255,255,.10); color:#fff; padding:6px 12px; cursor:pointer;
-  transition:.15s; white-space:nowrap;
+  transition:.14s; white-space:nowrap; display:inline-flex; align-items:center; gap:6px;
 }
-button:hover, select:hover{background:rgba(255,255,255,.22);}
-button.primary{background:#2f88c9; border-color:#2f88c9;}
-button.primary:hover{background:#3d9bdd;}
-button.ghost{opacity:.75;}
-select option{color:#1b2733;}
-
-/* 概览 */
-.summary{display:flex; gap:12px; padding:10px 18px; overflow-x:auto;
-  background:#fff; border-bottom:1px solid var(--line); flex:0 0 auto;}
-.card{min-width:150px; padding:8px 12px; border:1px solid var(--line);
-  border-radius:8px; background:#fbfdff;}
-.card .t{font-size:11px; color:var(--muted); margin-bottom:2px;}
-.card .v{font-size:16px; font-weight:600;}
-.card .v.neg{color:var(--red);}
-.card .s{font-size:10px; color:var(--muted); margin-top:2px; white-space:nowrap;
-  overflow:hidden; text-overflow:ellipsis; max-width:170px;}
-
-/* 表格 */
-.wrap{flex:1; overflow:auto; padding-bottom:40px;}
-table{border-collapse:separate; border-spacing:0; font-size:12px; white-space:nowrap;}
-thead th{position:sticky; top:0; z-index:20; background:#e8eef5; color:#26384a;
-  font-weight:600; padding:6px 8px; border-bottom:1px solid var(--line);
-  border-right:1px solid var(--line); text-align:center;}
-thead th.l{position:sticky; left:0; z-index:25; text-align:left;}
-tbody td{padding:4px 8px; border-bottom:1px solid #edf1f5; border-right:1px solid #f0f3f6;
-  text-align:right; font-variant-numeric:tabular-nums;}
-tbody td.l{position:sticky; left:0; background:#fff; text-align:left; z-index:10;}
-tbody tr:hover td{background:#f7fbff;}
-tbody tr:hover td.l{background:#eef6fd;}
-tbody tr.manual td.l{background:#fff8e6;}
-tbody tr.group td{font-weight:600; cursor:pointer;}
-tbody tr.detail td{font-size:11px; color:#40566b; background:#fafcfe;}
-tbody tr.detail td.l{padding-left:26px; font-weight:500;}
-.tag{display:inline-block; padding:0 5px; border-radius:3px; font-size:10px;
-  margin-left:6px; vertical-align:middle;}
-.tag.manual{background:#f7d774; color:#6b4d00;}
-.tag.risk{background:#f5c6c0; color:#7d1d12;}
-.pn{font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px;}
-.desc{color:#41566b; max-width:230px; overflow:hidden; text-overflow:ellipsis; display:block;}
-
-/* 导入页 */
-.kinds{max-width:860px; margin:0 auto;}
-.kind{
-  display:flex; gap:14px; align-items:flex-start; padding:14px 16px;
-  border:1px solid var(--line); border-radius:10px; background:#fff; margin-bottom:10px;
+.btn:hover{background:rgba(255,255,255,.22)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.primary{background:#2f88c9;border-color:#2f88c9;font-weight:600}
+.btn.primary:hover{background:#3d9bdd}
+.btn.subtle{opacity:.8}
+.btn.danger{background:#a33a2c;border-color:#a33a2c}
+select.wk{
+  border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.1);
+  color:#fff;padding:6px 8px;max-width:170px
 }
-.kind.done{border-color:#a9d7bf; background:#f7fdfa;}
-.kind .no{
-  width:24px; height:24px; border-radius:50%; background:#e8eef5; color:#31536f;
-  display:flex; align-items:center; justify-content:center; font-size:12px;
-  font-weight:600; flex:0 0 24px; margin-top:2px;
+select.wk option{color:#1b2733}
+
+/* ---------- 布局 ---------- */
+main{flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden}
+#screen{flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden}
+.scroll{overflow:auto; flex:1; min-height:0}
+.pad{padding:20px 22px; flex:0 0 auto}
+.center{max-width:1080px;margin:0 auto}
+
+/* ---------- 加载 ---------- */
+.skel{padding:28px 22px; max-width:1080px;margin:0 auto}
+.skel .bar{height:14px;border-radius:7px;background:linear-gradient(90deg,#e8eef5,#f4f8fc,#e8eef5);
+  background-size:200% 100%;animation:sh 1.1s linear infinite;margin-bottom:12px}
+@keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.loadmsg{color:var(--muted);font-size:12px;margin-top:6px}
+
+/* ---------- 步骤条 ---------- */
+.steps{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.step{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px}
+.step .n{width:22px;height:22px;border-radius:50%;background:#e4ebf3;color:#48627a;
+  display:grid;place-items:center;font-size:11.5px;font-weight:700}
+.step.done .n{background:var(--green);color:#fff}
+.step.now .n{background:var(--blue);color:#fff;box-shadow:0 0 0 4px rgba(47,127,190,.16)}
+.step.now{color:var(--fg);font-weight:600}
+.step.done{color:var(--fg)}
+.step .ln{width:26px;height:1px;background:var(--line);margin:0 2px}
+
+/* ---------- 卡片 ---------- */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.hero{background:linear-gradient(135deg,#fff,#f7fbff);border:1px solid var(--line);
+  border-radius:14px;padding:22px 24px;box-shadow:var(--shadow);margin-bottom:18px}
+.hero h2{margin:0 0 6px;font-size:20px;color:var(--navy);letter-spacing:.3px}
+.hero p{margin:0;color:var(--muted);max-width:720px}
+.hero .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}
+.btn.solid{background:var(--blue);border:1px solid var(--blue);color:#fff;font-weight:600}
+.btn.solid:hover{background:#3a8ed0}
+.btn.line{background:#fff;border:1px solid var(--line);color:#26445f}
+.btn.line:hover{background:#f3f8fd;border-color:#c3d8ea}
+.btn.sm{padding:4px 9px;font-size:12px;border-radius:6px}
+.muted{color:var(--muted)}
+.small{font-size:11.5px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+
+/* ---------- 拖拽区 ---------- */
+.dz{border:2px dashed #b6c9da;border-radius:12px;background:#fbfdff;padding:34px 20px;
+  text-align:center;cursor:pointer;transition:.15s}
+.dz:hover,.dz.on{border-color:var(--blue);background:#f2f9ff}
+.dz .big{font-size:15px;font-weight:600;color:#2c4a66;margin-bottom:5px}
+.dz .hint{font-size:12px;color:var(--muted)}
+.dz .ic{font-size:26px;line-height:1;margin-bottom:8px;opacity:.75}
+
+/* ---------- 文件卡 ---------- */
+.kinds{display:flex;flex-direction:column;gap:9px;margin-top:16px}
+.kind{display:flex;gap:13px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);
+  border-radius:10px;background:#fff;transition:.15s;position:relative;overflow:hidden}
+.kind.ok{border-color:#b7ddc9;background:#fbfefc}
+.kind.warn{border-color:#edd6a8;background:#fffdf7}
+.kind.bad{border-color:#eec0b9;background:#fffbfa}
+.kind .no{width:23px;height:23px;border-radius:50%;background:#e8eef5;color:#3a5b78;display:grid;
+  place-items:center;font-size:11.5px;font-weight:700;flex:0 0 23px;margin-top:2px}
+.kind.ok .no{background:var(--green);color:#fff}
+.kind.bad .no{background:var(--red);color:#fff}
+.kind.warn .no{background:var(--amber);color:#fff}
+.kind .main{flex:1;min-width:0}
+.kind .ttl{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.kind .why{font-size:12px;color:#4a627a;margin-top:2px}
+.kind .meta{margin-top:5px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:11.5px;color:var(--muted)}
+.kind .fname{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;background:#f1f5f9;
+  padding:1.5px 6px;border-radius:4px;color:#3a5b78}
+.kind .act{display:flex;flex-direction:column;gap:5px;align-items:flex-end;flex:0 0 auto}
+.pill{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:20px;font-size:10.5px;font-weight:600}
+.pill.ok{background:var(--greenbg);color:var(--green)}
+.pill.warn{background:var(--amberbg);color:var(--amber)}
+.pill.bad{background:var(--redbg);color:var(--red)}
+.pill.info{background:var(--bluebg);color:var(--blue)}
+.pill.gray{background:#eef2f6;color:#5b6d80}
+.probs{margin-top:7px;border-top:1px dashed var(--line2);padding-top:6px;display:flex;flex-direction:column;gap:3px}
+.prob{font-size:11.5px;display:flex;gap:6px;align-items:flex-start}
+.prob .lv{flex:0 0 auto;font-weight:700}
+.prob.block .lv{color:var(--red)} .prob.warn .lv{color:var(--amber)} .prob.info .lv{color:var(--blue)}
+.prob .hint{color:var(--muted)}
+
+/* ---------- KPI ---------- */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.kpi .t{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px}
+.kpi .v{font-size:20px;font-weight:650;letter-spacing:.2px;margin-top:1px;font-variant-numeric:tabular-nums}
+.kpi .s{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi.neg .v{color:var(--red)}
+.kpi.pos .v{color:var(--green)}
+
+/* ---------- 工具条 ---------- */
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:9px 14px;background:#fff;
+  border-bottom:1px solid var(--line);flex:0 0 auto;z-index:20}
+.toolbar input[type=search]{width:210px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:#fbfdff}
+.toolbar input[type=search]:focus{background:#fff}
+.chip{border:1px solid var(--line);background:#fff;border-radius:20px;padding:4px 11px;font-size:12px;cursor:pointer;color:#42596f}
+.chip:hover{background:#f4f9fe}
+.chip.on{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:600}
+.tb-right{margin-left:auto;display:flex;gap:8px;align-items:center}
+
+/* ---------- 表格 ---------- */
+.tablewrap{flex:1;overflow:auto;min-height:0;background:#fff}
+table{border-collapse:separate;border-spacing:0;font-size:12px;white-space:nowrap}
+thead th{position:sticky;top:0;z-index:22;background:#eaf0f6;color:#22384c;font-weight:600;
+  padding:6px 7px;border-bottom:1px solid #cfdae6;border-right:1px solid #e3eaf2;text-align:center;
+  font-variant-numeric:tabular-nums}
+thead th.l{position:sticky;left:0;z-index:26;text-align:left;background:#e4ecf4}
+thead th.l2{position:sticky;left:var(--w1,168px);z-index:25;text-align:left;background:#e4ecf4}
+thead th.cur{background:#cfe4f7;box-shadow:inset 0 -2px 0 var(--blue)}
+thead th.past{color:#8b9bab}
+thead th .wknum{display:block;font-size:10px;color:#7c8fa2;font-weight:500}
+thead th.cur .wknum{color:#1d6fa8}
+tbody td{padding:3.5px 7px;border-bottom:1px solid #eef2f6;border-right:1px solid #f2f5f8;
+  text-align:right;font-variant-numeric:tabular-nums}
+tbody td.l{position:sticky;left:0;background:#fff;text-align:left;z-index:12;border-right:1px solid #e6edf4}
+tbody td.l2{position:sticky;left:var(--w1,168px);background:#fff;text-align:left;z-index:12;
+  border-right:1px solid #e6edf4;max-width:230px}
+tbody tr.mat:hover td{background:#f8fbfe}
+tbody tr.mat:hover td.l,tbody tr.mat:hover td.l2{background:#f1f8fe}
+tbody tr.mat{cursor:pointer}
+tbody tr.mat:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+tbody tr.manualrow td.l{background:#fffaeb}
+tbody tr.manualrow td.l2{background:#fffaeb}
+tbody tr.detail td{font-size:11px;color:#3c536a;background:#fbfdff;border-bottom:1px solid #f0f4f8}
+tbody tr.detail td.l{background:#f7fafd;padding-left:22px;font-weight:600;color:#2c4a66}
+tbody tr.detail td.l2{background:#f7fafd}
+tbody tr.detail.hide{display:none}
+tr.detail td.curcol,tbody td.curcol{box-shadow:inset 1px 0 0 #d6e6f5,inset -1px 0 0 #d6e6f5}
+tr.detail td.pastcol,tbody td.pastcol{color:#93a2b1}
+.tag{display:inline-block;padding:0 5px;border-radius:4px;font-size:9.5px;margin-left:5px;
+  vertical-align:1px;font-weight:700;letter-spacing:.2px}
+.tag.risk{background:var(--redbg);color:var(--red)}
+.tag.manual{background:#f8e3ab;color:#7a5600}
+.tag.review{background:var(--bluebg);color:var(--blue)}
+.pn{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;font-weight:600}
+.desc{color:#46607a;max-width:215px;overflow:hidden;text-overflow:ellipsis;display:block}
+.rowsub{font-size:10px;color:#7b8fa3;margin-top:1px}
+.zero{color:#c8d3dd}
+.dim{color:#8fa0b1}
+
+/* ---------- 空态 ---------- */
+.empty{padding:42px 20px;text-align:center;color:var(--muted)}
+.empty .big{font-size:15px;color:#3a5b78;margin-bottom:5px;font-weight:600}
+
+/* ---------- 抽屉 ---------- */
+.drawer{position:fixed;inset:0;background:rgba(15,39,64,.32);z-index:60;display:none}
+.drawer.show{display:block}
+.drawer .panel{position:absolute;right:0;top:0;bottom:0;width:min(560px,94vw);background:#fff;
+  display:flex;flex-direction:column;box-shadow:-6px 0 26px rgba(15,39,64,.18)}
+.drawer .ph{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line)}
+.drawer .ph h3{margin:0;font-size:14px}
+.drawer .ph .x{margin-left:auto;border:none;background:none;font-size:18px;cursor:pointer;color:#5c7085;padding:2px 6px;border-radius:6px}
+.drawer .ph .x:hover{background:#eef3f8}
+.tabs{display:flex;gap:4px;padding:8px 12px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tab{border:none;background:none;padding:6px 10px;border-radius:7px 7px 0 0;cursor:pointer;font-size:12.5px;color:#5c7085}
+.tab.on{background:#eef5fc;color:#1d6fa8;font-weight:600;box-shadow:inset 0 -2px 0 var(--blue)}
+.drawer .body{overflow:auto;padding:12px 16px 24px;flex:1}
+.issue{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:7px;background:#fff}
+.issue.block{border-left:3px solid var(--red)} .issue.warn{border-left:3px solid var(--amber)}
+.issue.info{border-left:3px solid var(--blue)}
+.issue .hd{display:flex;gap:7px;align-items:baseline;font-size:12.5px;font-weight:600}
+.issue .meta{font-size:11px;color:var(--muted);margin-top:3px}
+.issue .hint{font-size:11.5px;color:#3c536a;margin-top:4px;background:#f6f9fc;border-radius:5px;padding:4px 7px}
+.tbl2{width:100%;border-collapse:collapse;font-size:11.5px}
+.tbl2 th,.tbl2 td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line2);vertical-align:top}
+.tbl2 th{color:var(--muted);font-weight:600;background:#f7fafc}
+
+/* ---------- 弹窗 ---------- */
+.mask{position:fixed;inset:0;background:rgba(15,39,64,.42);z-index:70;display:none;align-items:center;justify-content:center;padding:20px}
+.mask.show{display:flex}
+.modal{background:#fff;border-radius:12px;max-width:560px;width:100%;box-shadow:0 14px 44px rgba(15,39,64,.3);
+  max-height:84vh;display:flex;flex-direction:column}
+.modal h3{margin:0;padding:15px 18px 8px;font-size:15px}
+.modal .mb{padding:0 18px;overflow:auto;font-size:13px;color:#31485f}
+.modal .mf{padding:13px 18px;display:flex;gap:8px;justify-content:flex-end;border-top:1px solid var(--line);margin-top:12px}
+.modal ul{margin:6px 0;padding-left:20px}
+.modal li{margin:3px 0}
+
+/* ---------- toast ---------- */
+#toasts{position:fixed;right:16px;bottom:16px;z-index:90;display:flex;flex-direction:column;gap:8px;max-width:420px}
+.toast{background:#fff;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:9px;
+  padding:9px 13px;box-shadow:0 8px 26px rgba(15,39,64,.16);font-size:12.5px;animation:tin .16s ease-out}
+.toast.ok{border-left-color:var(--green)} .toast.err{border-left-color:var(--red)} .toast.warn{border-left-color:var(--amber)}
+.toast b{display:block;font-size:12.5px;margin-bottom:1px}
+.toast .hint{color:var(--muted);font-size:11.5px}
+@keyframes tin{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+
+/* ---------- 横幅 ---------- */
+.banner{display:flex;gap:10px;align-items:flex-start;padding:9px 13px;border-radius:9px;font-size:12.5px;margin-bottom:12px}
+.banner.warn{background:var(--amberbg);border:1px solid #eed9ac;color:#6d4708}
+.banner.err{background:var(--redbg);border:1px solid #f0c4bd;color:#7d1f13}
+.banner.info{background:var(--bluebg);border:1px solid #c7dff2;color:#1c567f}
+.banner .x{margin-left:auto;border:none;background:none;cursor:pointer;color:inherit;opacity:.6;font-size:15px}
+.banner a{color:inherit}
+
+/* ---------- 上传队列 ---------- */
+.queue{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:80;background:#fff;
+  border:1px solid var(--line);border-radius:11px;box-shadow:0 10px 34px rgba(15,39,64,.2);
+  padding:11px 14px;width:min(430px,92vw);display:none}
+.queue.show{display:block}
+.queue .qh{font-size:12px;font-weight:600;margin-bottom:7px;display:flex;gap:6px;align-items:center}
+.queue .qi{display:flex;gap:7px;align-items:center;font-size:11.5px;padding:2px 0;color:#41566b}
+.queue .qi .st{flex:0 0 auto;width:14px;text-align:center}
+.spin{display:inline-block;width:11px;height:11px;border:2px solid #cfe0ee;border-top-color:var(--blue);
+  border-radius:50%;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+@media (max-width:760px){
+  .brand .sub{display:none}
+  .pad{padding:14px}
+  .hero{padding:16px}
+  .kpi .v{font-size:17px}
 }
-.kind.done .no{background:#1f8a5b; color:#fff;}
-.kind .main{flex:1; min-width:0;}
-.kind .ttl{font-size:14px; font-weight:600; margin-bottom:3px;}
-.kind .ttl .badge2{font-size:10px; font-weight:400; color:#1f8a5b; margin-left:8px;}
-.kind .use{font-size:12px; color:#41566b; margin-bottom:5px; line-height:1.55;}
-.kind .fname{font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11px;
-  background:#f3f6f9; padding:2px 6px; border-radius:4px; color:#31536f; display:inline-block;}
-.kind .diag{font-size:11px; color:var(--muted); margin-top:6px;}
-.kind .diag b{color:#31536f; font-weight:600;}
-.kind .diag .bad{color:var(--red);}
-.kind .act{flex:0 0 96px; text-align:right;}
-.kind .act button{background:#eef4fa; color:#1a5c8f; border-color:#cfe0ee;}
-.kind .act button:hover{background:#e0edf8;}
 
-/* 空状态 / 导入 */
-.empty{max-width:720px; margin:48px auto; padding:0 24px;}
-.empty h2{font-size:20px; margin:0 0 6px; color:var(--navy);}
-.empty p.sub{color:var(--muted); margin:0 0 24px;}
-.dropzone{
-  border:2px dashed #b9c9d8; border-radius:12px; background:#fff;
-  padding:44px 24px; text-align:center; cursor:pointer; transition:.15s;
-}
-.dropzone:hover, .dropzone.on{border-color:#2f88c9; background:#f4fafe;}
-.dropzone .big{font-size:15px; font-weight:600; color:#31536f; margin-bottom:6px;}
-.dropzone .hint{font-size:12px; color:var(--muted);}
-.filelist{margin-top:20px; font-size:12px;}
-.filelist .row{display:flex; align-items:center; gap:10px; padding:7px 12px;
-  border:1px solid var(--line); border-radius:8px; background:#fff; margin-bottom:8px;}
-.filelist .row .ok{color:var(--green); font-weight:600;}
-.filelist .row .no{color:var(--red); font-weight:600;}
-.filelist .row .nm{flex:1; overflow:hidden; text-overflow:ellipsis;}
-.filelist .row .kd{font-size:11px; color:var(--muted);}
+/* ---------- 主导航 ---------- */
+.mainnav{display:flex;gap:2px;background:rgba(255,255,255,.10);border-radius:9px;padding:2px}
+.navbtn{border:none;background:transparent;color:#cfe0ee;padding:6px 13px;border-radius:7px;
+  cursor:pointer;font-size:12.5px;white-space:nowrap;transition:.13s}
+.navbtn:hover{background:rgba(255,255,255,.14);color:#fff}
+.navbtn.on{background:#fff;color:var(--navy);font-weight:600}
+.navbtn:disabled{opacity:.38;cursor:not-allowed}
 
-/* 拖拽全屏提示 */
-#dropmask{position:fixed; inset:0; background:rgba(15,39,64,.62); color:#fff;
-  display:none; align-items:center; justify-content:center; z-index:100;
-  font-size:22px; font-weight:600; letter-spacing:2px;}
-#dropmask.show{display:flex;}
+/* ---------- 当前周 ---------- */
+.wkbox{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.18);border-radius:9px;padding:3px 4px 3px 10px}
+.wkbox .wklabel{font-size:11px;color:#a9c2d8;white-space:nowrap}
+.wkbox select{border:none;background:transparent;color:#fff;padding:4px 4px;max-width:180px}
+.wkbox select option{color:#1b2733}
 
-/* 进度 */
-#progress{position:fixed; left:50%; top:14px; transform:translateX(-50%);
-  background:#0f2740; color:#fff; padding:8px 18px; border-radius:20px;
-  font-size:12px; z-index:120; display:none;}
-#progress.show{display:block;}
+/* ---------- 右键菜单 ---------- */
+.ctx{position:fixed;z-index:95;background:#fff;border:1px solid var(--line);border-radius:9px;
+  box-shadow:0 8px 30px rgba(15,39,64,.24);padding:5px;min-width:210px;display:none}
+.ctx.show{display:block}
+.ctx .it{display:block;width:100%;text-align:left;border:none;background:none;padding:7px 10px;
+  border-radius:6px;cursor:pointer;font-size:12.5px;color:#26445f}
+.ctx .it:hover{background:#eef5fc}
+.ctx .it b{color:var(--blue)}
+.ctx .hint{padding:4px 10px 6px;font-size:11px;color:var(--muted);border-top:1px solid var(--line2);margin-top:3px}
 
-/* 告警 */
-.alerts{position:fixed; right:14px; bottom:14px; width:400px; max-height:44vh;
-  background:#fff; border:1px solid var(--line); border-radius:10px;
-  box-shadow:0 8px 28px rgba(15,39,64,.18); display:flex; flex-direction:column;
-  z-index:40; font-size:12px;}
-.alerts header{background:#fff; color:var(--fg); box-shadow:none; padding:10px 12px;
-  border-bottom:1px solid var(--line); cursor:pointer;}
-.alerts header h2{font-size:13px; margin:0; font-weight:600; display:flex;
-  align-items:center; gap:8px;}
-.alerts .body{overflow:auto; padding:6px 12px 12px;}
-.alerts .item{padding:4px 0; border-bottom:1px dashed #eef2f6; color:#55677a;}
-.alerts.collapsed .body{display:none;}
-.badge{background:#e6eef6; color:#31536f; border-radius:10px; padding:0 7px; font-size:11px;}
-.loading{padding:60px; text-align:center; color:var(--muted);}
-.err{padding:40px; color:var(--red); font-size:14px;}
+/* ---------- 原始数据 ---------- */
+.datatabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.dtab{border:1px solid var(--line);background:#fff;border-radius:20px;padding:5px 13px;
+  font-size:12.5px;cursor:pointer;color:#3e5771}
+.dtab:hover{background:#f4f9fe}
+.dtab.on{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:600}
+.dtab .n{font-size:10.5px;opacity:.75;margin-left:4px}
+.dtable{width:100%;border-collapse:collapse;font-size:12px}
+.dtable th,.dtable td{padding:5px 8px;border-bottom:1px solid var(--line2);text-align:left;
+  white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}
+.dtable th{background:#f1f6fa;color:#31485f;font-weight:600;position:sticky;top:0;z-index:2}
+.dtable tbody tr:hover td{background:#f8fbfe}
+.dtable td.num{text-align:right;font-variant-numeric:tabular-nums}
+.pager{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12px;color:var(--muted)}
+.rawbox{max-height:calc(100vh - 300px);overflow:auto;border:1px solid var(--line);border-radius:9px;background:#fff}
+
+/* ---------- 修改模式 ---------- */
+.tag.ov{background:#fde9c8;color:#8a5200}
+tbody tr.mat.editing td.l{background:#fffdf5}
+.cellinp{width:74px;padding:2px 4px;border:1px solid #c9d8e6;border-radius:4px;
+  text-align:right;font:inherit;font-size:11.5px;background:#fffdf6}
+.cellinp:focus{border-color:var(--blue);background:#fff;outline:none}
+td.ovcell{background:#fff4e0 !important;box-shadow:inset 0 0 0 1px #f3d29a}
+.editbar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:80;
+  background:#123a5c;color:#fff;border-radius:11px;padding:9px 14px;
+  display:none;align-items:center;gap:12px;box-shadow:0 10px 30px rgba(15,39,64,.3);font-size:12.5px}
+.editbar.show{display:flex}
+.editbar .dot{width:8px;height:8px;border-radius:50%;background:#f5c26b}
+.editbar button{border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);
+  color:#fff;border-radius:7px;padding:4px 10px;cursor:pointer}
+.editbar button.go{background:#2f88c9;border-color:#2f88c9;font-weight:600}
+.editbar button:hover{background:rgba(255,255,255,.22)}
+.changes{max-height:34vh;overflow:auto;border:1px solid var(--line);border-radius:7px;margin:6px 0}
+.changes table{width:100%;border-collapse:collapse;font-size:12px}
+.changes th,.changes td{padding:4px 7px;border-bottom:1px solid var(--line2);text-align:left}
+.changes th{background:#f6f9fc;color:var(--muted);font-weight:600;position:sticky;top:0}
+.changes td.num{text-align:right;font-variant-numeric:tabular-nums}
+.reasonbox{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;
+  font:inherit;font-size:12.5px;margin-top:6px}
+.reasonbox:focus{border-color:var(--blue);outline:none}
+.warnline{color:#8a5200;font-size:11.5px;margin-top:5px}
 </style>
 </head>
 <body>
 
-<header>
-  <h1>GMR 供需管理</h1>
-  <div class="kpi">
-    <div>当前周<b id="k-cur">-</b></div>
-    <div>预测末周<b id="k-end">-</b></div>
-    <div>物料组<b id="k-mats">-</b></div>
-    <div>合计缺口<b id="k-gap">-</b></div>
+<header class="top">
+  <div class="brand">
+    <div class="logo">G</div>
+    <div>
+      <h1>GMR 供需管理</h1>
+      <div class="sub" id="brandsub">KingUnion · 每周供需平衡</div>
+    </div>
   </div>
   <div class="spacer"></div>
-  <select id="weekSel" title="切换当前周"></select>
-  <button id="btnImport">导入 Excel</button>
-  <button id="btnReload">重新计算</button>
-  <button id="btnExport" class="primary">导出 GMR 表</button>
-  <button id="btnQuit" class="ghost" title="退出程序">退出</button>
+  <nav class="mainnav" id="mainnav" aria-label="主导航">
+    <button class="navbtn" data-view="results">缺口看板</button>
+    <button class="navbtn" data-view="import">数据与导入</button>
+    <button class="navbtn" data-view="data">原始数据</button>
+  </nav>
+  <div class="wkbox hide" id="wkbox">
+    <span class="wklabel">当前周</span>
+    <select class="wk" id="weekSel" title="切换当前周后，所有缺口与汇总会按该周重算；也可以右键点表格里的任意周列"></select>
+  </div>
+  <button class="btn hide" id="btnDrawer" title="问题清单与数据来源">问题 <span id="issueBadge" class="pill gray">0</span></button>
+  <button class="btn hide" id="btnReload" title="重新读取数据并计算">重新计算</button>
+  <button class="btn primary hide" id="btnExport">导出 GMR 表</button>
+  <button class="btn subtle hide" id="btnQuit" title="退出程序">退出</button>
 </header>
 
-<div class="summary" id="summary"></div>
-<div class="wrap" id="wrap"><div class="loading">正在计算…</div></div>
+<main id="main">
+  <div id="screen"></div>
+</main>
 
-<div id="dropmask">松开鼠标导入 Excel</div>
-<div id="progress"></div>
-<input type="file" id="fileInput" multiple accept=".xlsx,.xlsm" style="display:none">
+<input type="file" id="fileInput" multiple accept=".xlsx,.xlsm" style="display:none" aria-hidden="true">
 
-<div class="alerts collapsed" id="alerts">
-  <header id="alertsHead"><h2>数据来源与告警 <span class="badge" id="alertCount">0</span></h2></header>
-  <div class="body">
-    <div style="font-size:11px;color:#31536f;font-weight:600;margin:6px 0 4px">数据来源</div>
-    <div id="srcBody"><div class="item">—</div></div>
-    <div style="font-size:11px;color:#31536f;font-weight:600;margin:10px 0 4px">告警</div>
-    <div id="alertBody"></div>
+<div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="问题清单">
+  <div class="panel">
+    <div class="ph">
+      <h3>数据来源与问题清单</h3>
+      <button class="x" id="drawerClose" aria-label="关闭">✕</button>
+    </div>
+    <div class="tabs" id="drawerTabs">
+      <button class="tab on" data-tab="issues">问题清单</button>
+      <button class="tab" data-tab="unmatched">归类异常</button>
+      <button class="tab" data-tab="sources">数据来源</button>
+      <button class="tab" data-tab="help">口径速查</button>
+    </div>
+    <div class="body" id="drawerBody"></div>
   </div>
 </div>
 
+<div class="mask" id="mask"><div class="modal" role="dialog" aria-modal="true">
+  <h3 id="mTitle"></h3>
+  <div class="mb" id="mBody"></div>
+  <div class="mf" id="mFoot"></div>
+</div></div>
+
+<div id="toasts" role="status" aria-live="polite"></div>
+
+<div class="ctx" id="ctx" role="menu"></div>
+<div class="editbar" id="editbar"></div>
+
+<div class="queue" id="queue">
+  <div class="qh"><span class="spin"></span><span id="qhText">正在导入…</span></div>
+  <div id="qList"></div>
+</div>
+
 <script>
+/* =====================================================================
+   状态
+   ===================================================================== */
+const S = {
+  data: null, stage: 'loading', bootAt: Date.now(),
+  filter: { q: '', only: 'all', mfr: '', sort: 'risk' },
+  open: new Set(), allOpen: false,
+  drawerTab: 'issues',
+  view: 'results',           // results | import | data
+  dataTab: 'gmr', dataQ: '', dataOffset: 0,
+  edit: false, pending: new Map(), showBase: false,
+  busy: false,
+};
+
+const KINDS = [
+  {k:'gmr',        n:'GMR 表',        file:'KingUnion GMR WKxxxx.xlsx',
+   why:'物料清单（P/N、用量、覆盖哪些 12NC）+ Stock / Open PO，同时作为导出模板。'},
+  {k:'fcst',       n:'客户预测 FCST', file:'WKxxxx FCST KingUnion.xlsm',
+   why:'算 Intake 行：取「Vendor Intake Plan - Unconstr - Snapshot」的周数量。'},
+  {k:'orders',     n:'833 订单表',    file:'833订单管理表-*.xlsx',
+   why:'算 Order 行：取「要求入库交期 + 数量」，整体提前一周。'},
+  {k:'undelivered',n:'未交货订单',    file:'金鼎胜未交货订单-*.xlsx',
+   why:'算 Supply 行：取「到货时间 + 出货数量」，不移动时间。'},
+  {k:'stock',      n:'每周物料盘算',  file:'每周物料盘算填写-*.xlsx',
+   why:'算 Stock：取「金鼎胜库存数量」。'},
+];
+const KIND_LABEL = {gmr:'GMR 表', fcst:'客户预测 FCST', orders:'833 订单表',
+                    undelivered:'未交货订单', stock:'每周物料盘算'};
+const LV = {block:'阻断', warn:'告警', info:'提示'};
+
+/* =====================================================================
+   小工具
+   ===================================================================== */
 const $ = s => document.querySelector(s);
-let DATA = null;
+const $$ = s => Array.from(document.querySelectorAll(s));
+const esc = v => String(v == null ? '' : v)
+  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+  .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const num = v => (v == null || v === '' || Number.isNaN(v)) ? '—'
+  : Math.round(v).toLocaleString('en-US');
+const fmtc = v => {           // 表格内紧凑显示
+  if (v == null || v === 0) return '';
+  const a = Math.abs(v);
+  if (a >= 100000) return (v/1000).toFixed(0) + 'k';
+  if (a >= 10000) return (v/1000).toFixed(1) + 'k';
+  return Math.round(v).toLocaleString('en-US');
+};
+const pct = (a,b) => b ? Math.round(a/b*100) : 0;
 
-const fmt = v => (v === null || v === undefined || v === 0) ? "" :
-  (Math.abs(v) >= 1000 ? (v/1000).toFixed(1) + "k" : String(Math.round(v)));
-
-function color(v){
-  if (!v) return "";
-  const a = Math.min(Math.abs(v) / 8000, 1);
-  return v < 0
-    ? `background:rgba(192,57,43,${0.09 + 0.55*a});`
-    : `background:rgba(31,138,91,${0.07 + 0.38*a});`;
+function toast(msg, kind, hint, ms){
+  const el = document.createElement('div');
+  el.className = 'toast ' + (kind || '');
+  el.innerHTML = `<b>${esc(msg)}</b>${hint ? `<div class="hint">${esc(hint)}</div>` : ''}`;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition='opacity .25s';
+                     setTimeout(()=>el.remove(), 260); }, ms || 4200);
 }
 
-/* ---------------- 数据获取 ---------------- */
-async function waitReady(){
-  for (let i = 0; i < 120; i++){
-    const r = await fetch("/api/data");
-    const d = await r.json();
-    if (!d.loading) return d;
-    await new Promise(s => setTimeout(s, 800));
+function modal({title, body, ok, cancel, okKind, onOk}){
+  return new Promise(resolve => {
+    $('#mTitle').textContent = title || '';
+    $('#mBody').innerHTML = body || '';
+    const foot = $('#mFoot');
+    foot.innerHTML = '';
+    const close = () => { $('#mask').classList.remove('show'); document.removeEventListener('keydown', esc2); };
+    const mk = (label, val, cls) => {
+      const b = document.createElement('button');
+      b.className = 'btn ' + cls; b.textContent = label;
+      b.onclick = async () => {
+        if (val && onOk){
+          const r = await onOk();
+          if (r === false) return;
+        }
+        close(); resolve(val);
+      };
+      return b;
+    };
+    if (cancel !== null) foot.appendChild(mk(cancel || '取消', false, 'line'));
+    foot.appendChild(mk(ok || '确定', true, okKind === 'danger' ? 'danger' : 'solid'));
+    $('#mask').classList.add('show');
+    const esc2 = e => { if (e.key === 'Escape'){ close(); resolve(false); } };
+    document.addEventListener('keydown', esc2);
+  });
+}
+
+async function api(url, opts){
+  const r = await fetch(url, opts || {});
+  let j = null;
+  try { j = await r.json(); } catch(e) {
+    throw new Error('服务返回了无法解析的内容（HTTP ' + r.status + '）');
   }
-  throw new Error("计算超时，请检查文件是否正确");
+  if (!r.ok && !(j && j.ok === false)) throw new Error((j && j.error) || ('HTTP ' + r.status));
+  return j;
 }
 
-async function pollReady(){
-  try {
-    DATA = await waitReady();
-    DATA.ok ? render() : fail(DATA.error || "未知错误");
-  } catch (e) { fail(e.message); }
+/* =====================================================================
+   启动 / 轮询
+   ===================================================================== */
+async function boot(){
+  if (window.__DATA__){ apply(window.__DATA__); }
+  else { poll(); }
 }
 
-async function reload(week){
-  $("#wrap").innerHTML = '<div class="loading">正在计算…</div>';
-  try {
-    await fetch("/api/reload" + (week ? "?week=" + encodeURIComponent(week) : ""));
-    DATA = await waitReady();
-    DATA.ok ? render() : fail(DATA.error);
-  } catch (e) { fail(e.message); }
+async function poll(){
+  renderLoading('正在读取数据…');
+  const t0 = Date.now();
+  for (let i = 0; i < 150; i++){
+    try {
+      const d = await api('/api/state');
+      if (d.stage !== 'loading'){ apply(d); return; }
+      const sec = Math.round((Date.now()-t0)/1000);
+      renderLoading(`正在读取 5 份 Excel 并计算…（${sec}s）`);
+    } catch(e){
+      return renderError({stage:'error', error:e.message,
+        error_hint:'本地服务可能还没起来；稍等几秒点『重试』，或确认程序窗口还在运行。'});
+    }
+    await new Promise(s => setTimeout(s, 500));
+  }
+  renderError({stage:'error', error:'计算超时（超过 75 秒）',
+    error_hint:'通常是 Excel 文件特别大或公式复杂；可先在 Excel 里另存为一次纯数据文件再导入。'});
 }
 
-function fail(msg){
-  $("#wrap").innerHTML = '<div class="err">' + msg + '</div>';
+function apply(d){
+  const had = !!(S.data && S.data.materials && S.data.materials.length);
+  S.data = d; S.stage = d.stage || 'ready';
+  const has = !!(d.materials && d.materials.length);
+  if (has && !had && S.view !== 'data') S.view = 'results';
+  if (!has && S.view === 'results') S.view = 'import';
+  if (has){
+    // 默认展开缺口最大的 3 组
+    if (S.open.size === 0 && !S._autoOpened){
+      d.materials.filter(m => m.risk).slice(0,3).forEach(m => S.open.add(m.key));
+      S._autoOpened = true;
+    }
+  } else {
+    S.open.clear();
+  }
+  render();
 }
 
-/* ---------------- 导入 ---------------- */
-function showProgress(txt){
-  const el = $("#progress");
-  if (!txt) { el.classList.remove("show"); return; }
-  el.textContent = txt; el.classList.add("show");
+/* =====================================================================
+   渲染入口
+   ===================================================================== */
+function render(){
+  const d = S.data || {};
+  const stage = S.stage;
+  const hasMats = !!(d.materials && d.materials.length);
+  renderHeader(stage, hasMats);
+  if (stage === 'loading') return renderLoading('正在计算…');
+  if (S.view === 'data') return renderData(d);
+  if (S.view === 'import') return renderImport(d);
+  if (stage === 'error' && !hasMats) return renderError(d);
+  if (!hasMats) return renderImport(d);
+  renderResults(d);
+}
+
+function renderHeader(stage, hasMats){
+  const d = S.data || {};
+  const issues = (d.problems || []).length;
+  const show = (sel, on) => $(sel).classList.toggle('hide', !on);
+  show('#btnReload', stage !== 'loading');
+  show('#btnDrawer', stage !== 'loading' && (issues > 0 || (d.reports||[]).length > 0));
+  show('#btnExport', hasMats);
+  show('#btnQuit', true);
+  show('#wkbox', hasMats);
+  $('#issueBadge').textContent = issues;
+  $('#issueBadge').className = 'pill ' + (issues ? ((d.problem_counts||{}).block ? 'bad'
+      : (d.problem_counts||{}).warn ? 'warn' : 'info') : 'gray');
+
+  // 主导航：明确当前在哪一页，并禁用还没有数据的页
+  $$('#mainnav .navbtn').forEach(b => {
+    const v = b.dataset.view;
+    b.classList.toggle('on', (S.view === v) || (!hasMats && v === 'import' && S.view !== 'data'));
+    b.disabled = (v === 'results' && !hasMats) || (v === 'data' && !hasMats);
+    b.title = v === 'results' ? '缺口看板（计算后的结果）'
+      : v === 'import' ? '导入/更换 Excel、查看每份文件的状态与问题'
+      : '查看导入的 5 类原始表格与调整记录';
+  });
+
+  if (hasMats){
+    const sel = $('#weekSel');
+    const weeks = d.headers || [];
+    sel.innerHTML = weeks.map(h =>
+      `<option value="${esc(h.iso)}"${h.iso===d.current_week?' selected':''}>${esc(h.label)} · ${esc(h.iso)}</option>`).join('');
+    sel.title = `当前周 ${d.current_label}：切换后缺口与汇总按该周重算；也可以右键点表格里的任意周列`;
+  }
+}
+
+function renderLoading(msg){
+  $('#screen').innerHTML = `
+    <div class="scroll"><div class="skel">
+      <div class="bar" style="width:38%;height:20px"></div>
+      <div class="bar" style="width:72%"></div>
+      <div class="bar" style="width:55%"></div>
+      <div class="bar" style="width:64%;margin-top:26px"></div>
+      <div class="bar" style="width:80%"></div>
+      <div class="loadmsg">${esc(msg || '')}</div>
+    </div></div>`;
+}
+
+/* =====================================================================
+   错误页
+   ===================================================================== */
+function renderError(d){
+  const detail = [d.error, d.error_hint].filter(Boolean).join('\n');
+  $('#screen').innerHTML = `
+    <div class="scroll"><div class="pad"><div class="center">
+      <div class="hero" style="border-left:4px solid var(--red)">
+        <h2 style="color:var(--red)">这次没能算出来</h2>
+        <p>${esc(d.error || '未知错误')}</p>
+        ${d.error_hint ? `<p class="small muted" style="margin-top:6px">${esc(d.error_hint)}</p>` : ''}
+        <div class="row">
+          <button class="btn solid" id="eRetry">重试</button>
+          <button class="btn line" id="eImport">重新导入 Excel</button>
+          <button class="btn line" id="eDemo">用示例数据试用</button>
+          <button class="btn line" id="eCopy">复制错误信息</button>
+        </div>
+      </div>
+      ${problemsBlock(d.problems, '这次遇到的问题')}
+      <details class="card" style="padding:12px 14px;margin-top:12px">
+        <summary class="small muted" style="cursor:pointer">技术细节</summary>
+        <pre class="small mono" style="white-space:pre-wrap;color:#4a627a">${esc(detail)}</pre>
+      </details>
+    </div></div></div>`;
+  $('#eRetry').onclick = () => reload('');
+  $('#eImport').onclick = () => $('#fileInput').click();
+  $('#eDemo').onclick = () => loadDemo();
+  $('#eCopy').onclick = () => { copyText(detail); toast('已复制', 'ok'); };
+}
+
+/* =====================================================================
+   导入引导页
+   ===================================================================== */
+function renderImport(d){
+  const missing = d.missing || [];
+  const reports = byKind(d.reports || []);
+  const files = d.files || {};
+  const done = KINDS.filter(x => reports[x.k] && reports[x.k].file || files[x.k] && files[x.k].name).length;
+  const blocked = (d.problem_counts || {}).block || 0;
+  const hasMats = !!(d.materials && d.materials.length);
+  const step = done === 5 ? 3 : (done > 0 ? 2 : 1);
+
+  const cards = KINDS.map((x, i) => {
+    const r = reports[x.k] || null;
+    const f = files[x.k] || null;
+    const name = (r && r.file) || (f && f.name) || '';
+    // 只有真的读到文件才算已导入：服务端对缺失的类型也会给一份空报告，
+    // 不能拿 report.level（空报告是 missing）当"已导入"。
+    const lv = name ? (r && r.level === 'info' ? 'ok' : (r ? r.level : 'ok')) : 'missing';
+    const cls = lv === 'ok' ? 'ok' : lv === 'missing' ? '' : (lv === 'block' ? 'bad' : 'warn');
+    const pill = lv === 'missing'
+      ? '<span class="pill gray">未导入</span>'
+      : lv === 'block' ? '<span class="pill bad">已导入 · 阻断</span>'
+      : lv === 'warn' ? '<span class="pill warn">已导入 · 有告警</span>'
+      : '<span class="pill ok">✓ 已导入</span>';
+    const meta = [];
+    if (r && r.file){
+      if (r.sheet) meta.push(`工作表 <b>${esc(r.sheet)}</b>`);
+      if (r.rows) meta.push(`<b>${r.rows}</b> 行`);
+      if (r.size) meta.push(fmtSize(r.size));
+      if (r.header_row > 1) meta.push(`表头在第 ${r.header_row} 行`);
+    }
+    return `<div class="kind ${cls}" data-kind="${esc(x.k)}">
+      <div class="no">${lv === 'ok' ? '✓' : (i+1)}</div>
+      <div class="main">
+        <div class="ttl">${esc(x.n)} ${pill}
+          ${name ? `<span class="fname">${esc(name)}</span>` : ''}</div>
+        <div class="why">${esc(x.why)}</div>
+        <div class="meta">${meta.join('<span>·</span>') || `<span>期望文件名：<span class="fname">${esc(x.file)}</span></span>`}</div>
+        ${levelProblems(r, x.k)}
+      </div>
+      <div class="act">
+        <button class="btn line sm" data-pick="${esc(x.k)}">${name ? '换一份' : '选择文件'}</button>
+        ${name ? `<button class="btn line sm" data-remove="${esc(x.k)}" title="移出本次计算（文件会归档）">移除</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+
+  const queue = (d.stage === 'incomplete' && !missing.length)
+    ? `<div class="banner warn"><div><b>文件都在，但有阻断问题</b>，所以还没开始计算。
+       按下面红色的问题改一下，或点右上角「重新计算」。</div></div>` : '';
+
+  $('#screen').innerHTML = `
+  <div class="scroll"><div class="pad"><div class="center">
+    ${steps(step)}
+    <div class="hero">
+      <h2>${hasMats ? '本周数据状态' : (done ? `还差 ${5-done} 份数据就能出结果` : '把 5 份 Excel 放进来，3 分钟出本周缺口')}</h2>
+      <p>${hasMats
+        ? '下面五份就是本次计算用的数据。换周时把新文件拖进来即可，同类型自动替换（旧文件归档到 archive/）。'
+        : '不需要改文件名、不需要整理列。程序按<b>表头</b>认数据，插列、删列、换 sheet 名都能读；读不到的东西会一条条列出来，不会悄悄丢掉。'}</p>
+      <div class="row">
+        <button class="btn solid" id="pickAll">${hasMats ? '换一份 / 补一份' : '选择文件（可多选）'}</button>
+        ${hasMats ? '<button class="btn line" id="backResults">← 返回结果</button>' : ''}
+        <button class="btn line" id="demoBtn">没有数据？先看示例</button>
+        <span class="small muted">也可以把 5 个文件一起拖到下面</span>
+      </div>
+    </div>
+    ${queue}
+    ${blocked ? `<div class="banner err"><div><b>有 ${blocked} 个阻断问题</b>，修好后点「重新计算」。</div></div>` : ''}
+    <div class="dz" id="dz">
+      <div class="ic">📥</div>
+      <div class="big">拖拽 Excel 到这里（可一次拖多个）</div>
+      <div class="hint">支持 .xlsx / .xlsm；按表头自动识别类型，识别不出会让你手动指定</div>
+    </div>
+    <div class="kinds">${cards}</div>
+    <div style="margin:14px 0 4px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span class="small muted">数据目录：<span class="mono" id="dataDir">${esc(d.data_dir || '（未确定）')}</span></span>
+      <button class="btn line sm" id="btnChangeDir">更换目录</button>
+      <span class="small muted">替换掉的旧文件会归档到该目录下的 <span class="mono">archive/</span></span>
+    </div>
+    <div class="small muted" style="margin-top:2px">
+      版本 <span class="mono">v${esc(d.app_version || '?')}</span>
+      ${d.build_time ? `· 构建 <span class="mono">${esc(d.build_time)}</span>` : ''}
+    </div>
+  </div></div></div>`;
+
+  $('#pickAll').onclick = () => pick('');
+  $('#dz').onclick = () => pick('');
+  $('#demoBtn').onclick = () => loadDemo();
+  const cd = $('#btnChangeDir');
+  if (cd) cd.onclick = () => changeDataDir();
+  const back = $('#backResults');
+  if (back) back.onclick = () => { S.view = 'results'; render(); };
+  $$('[data-pick]').forEach(b => b.onclick = e => { e.stopPropagation(); pick(b.dataset.pick); });
+  $$('[data-remove]').forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    const ok = await modal({title:'移出这份数据？',
+      body:`<p>「${esc(KIND_LABEL[b.dataset.remove])}」会从本次计算里移除，文件被移到 <span class="mono">archive/</span>，不会真的删除。</p>`,
+      ok:'移出', okKind:'danger'});
+    if (!ok) return;
+    try {
+      const j = await api('/api/delete?kind=' + encodeURIComponent(b.dataset.remove), {method:'POST'});
+      apply(j.state); toast('已移出', 'ok');
+    } catch(e){ toast('移出失败', 'err', e.message); }
+  });
+  bindDrop();
+}
+
+function levelProblems(r, kind){
+  if (!r || !r.problems || !r.problems.length) return '';
+  const shown = r.problems.slice(0, 6);
+  return `<div class="probs">${shown.map(p =>
+    `<div class="prob ${esc(p.level)}"><span class="lv">${LV[p.level] || ''}</span>
+      <span>${esc(p.where ? p.where + '：' : '')}${esc(p.message)}
+      ${p.hint ? `<span class="hint">（${esc(p.hint)}）</span>` : ''}</span></div>`).join('')}
+    ${r.problems.length > shown.length ? `<div class="small muted">还有 ${r.problems.length - shown.length} 条，见右侧「问题」</div>` : ''}
+  </div>`;
+}
+
+function problemsBlock(list, title){
+  if (!list || !list.length) return '';
+  const shown = list.slice(0, 40);
+  return `<div class="card" style="padding:14px 16px">
+    <div style="font-size:13px;font-weight:600;margin-bottom:8px">${esc(title || '问题清单')}</div>
+    ${shown.map(p => `<div class="issue ${esc(p.level)}">
+      <div class="hd"><span class="pill ${p.level==='block'?'bad':p.level==='warn'?'warn':'info'}">${LV[p.level]||''}</span>
+        <span>${esc(p.message)}</span></div>
+      <div class="meta">${esc(p.where || '')}</div>
+      ${p.hint ? `<div class="hint">${esc(p.hint)}</div>` : ''}
+    </div>`).join('')}
+    ${list.length > shown.length ? `<div class="small muted">还有 ${list.length - shown.length} 条未显示</div>` : ''}
+  </div>`;
+}
+
+function steps(now){
+  const items = [['导入 5 份 Excel',1],['校验数据',2],['看缺口',3],['导出 GMR',4]];
+  return `<div class="steps">${items.map(([t,n],i) => {
+    const cls = n < now ? 'done' : n === now ? 'now' : '';
+    return `<div class="step ${cls}"><div class="n">${n < now ? '✓' : n}</div><span>${t}</span></div>
+      ${i < 3 ? '<div class="ln"></div>' : ''}`;
+  }).join('')}</div>`;
+}
+
+function byKind(reports){
+  const o = {};
+  reports.forEach(r => { if (r && r.kind) o[r.kind] = r; });
+  return o;
+}
+
+function fmtSize(n){
+  if (!n) return '';
+  return n > 1048576 ? (n/1048576).toFixed(1)+'MB' : Math.max(1, Math.round(n/1024))+'KB';
+}
+
+/* =====================================================================
+   上传
+   ===================================================================== */
+let pendingKind = '';
+function pick(kind){
+  pendingKind = kind || '';
+  $('#fileInput').click();
+}
+
+$('#fileInput').addEventListener('change', e => {
+  const kind = pendingKind; pendingKind = '';
+  uploadFiles(e.target.files, kind);
+  e.target.value = '';
+});
+
+let dragDepth = 0;
+function bindDrop(){
+  if (window._dropBound) return;
+  window._dropBound = true;
+  document.addEventListener('dragenter', e => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types||[]).includes('Files')) return;
+    e.preventDefault(); dragDepth++; highlightDrop(true);
+  });
+  document.addEventListener('dragover', e => { e.preventDefault(); });
+  document.addEventListener('dragleave', e => {
+    e.preventDefault(); if (--dragDepth <= 0){ dragDepth = 0; highlightDrop(false); }
+  });
+  document.addEventListener('drop', e => {
+    e.preventDefault(); dragDepth = 0; highlightDrop(false);
+    const dz = $('#dz');
+    if (e.dataTransfer && e.dataTransfer.files.length){
+      uploadFiles(e.dataTransfer.files, '');
+    }
+  });
+}
+let dropHL = false;
+function highlightDrop(on){
+  const dz = $('#dz');
+  if (dz) dz.classList.toggle('on', on);
+  dropHL = on;
 }
 
 async function uploadFiles(list, forcedKind){
-  const files = Array.from(list).filter(f => /\.(xlsx|xlsm)$/i.test(f.name));
-  if (!files.length) { alert("请选择 .xlsx / .xlsm 文件"); return; }
-  const report = [];
-  for (let i = 0; i < files.length; i++){
-    const f = files[i];
-    showProgress(`导入中 ${i + 1}/${files.length}：${f.name}`);
+  if (S.busy) { toast('正在导入，请稍等', 'warn'); return; }
+  const files = Array.from(list || []).filter(f => /\.(xlsx|xlsm)$/i.test(f.name));
+  if (!files.length){ toast('请选择 .xlsx / .xlsm 文件', 'warn'); return; }
+  S.busy = true;
+  const q = $('#queue'); q.classList.add('show');
+  $('#qhText').textContent = `正在导入 ${files.length} 个文件…`;
+  $('#qList').innerHTML = files.map(f =>
+    `<div class="qi" data-f="${esc(f.name)}"><span class="st">·</span><span>${esc(f.name)}</span></div>`).join('');
+  const mark = (name, st) => {
+    const row = Array.from(document.querySelectorAll('#qList .qi'))
+      .find(x => x.dataset.f === name);
+    if (row) row.querySelector('.st').innerHTML = st;
+  };
+
+  let okCount = 0, lastState = null;
+  for (const f of files){
+    mark(f.name, '<span class="spin"></span>');
     try {
-      const url = "/api/upload?name=" + encodeURIComponent(f.name)
-                + (forcedKind ? "&kind=" + encodeURIComponent(forcedKind) : "");
-      const r = await fetch(url, { method: "POST", body: f });
-      const j = await r.json();
-      if (!j.ok) report.push(`✗ ${f.name}：${j.error || "上传失败"}`);
-      else if (!j.kind) report.push(`? ${f.name}：无法识别类型，请用对应卡片的按钮导入`);
-      else report.push(`✓ ${f.name} → ${j.label}`);
-    } catch (e) { report.push(`✗ ${f.name}：${e.message}`); }
+      const url = '/api/upload?name=' + encodeURIComponent(f.name)
+                + (forcedKind ? '&kind=' + encodeURIComponent(forcedKind) : '');
+      const j = await api(url, {method:'POST', body:f});
+      if (j.state) lastState = j.state;
+      if (j.ok){
+        okCount++;
+        mark(f.name, '✓');
+        if (j.message) toast(j.message, j.skipped ? 'warn' : 'ok');
+      } else {
+        mark(f.name, '✗');
+        toast(`${f.name} 没导进去`, 'err', j.error + (j.hint ? ' · ' + j.hint : ''), 7000);
+      }
+    } catch(e){
+      mark(f.name, '✗');
+      toast(`${f.name} 上传失败`, 'err', e.message, 7000);
+    }
   }
-  showProgress("");
-  if (report.length) {
-    const bad = report.filter(x => !x.startsWith("✓"));
-    if (bad.length) alert("导入结果：\n" + report.join("\n"));
+  if (lastState) apply(lastState); else await refresh();
+  S.busy = false;
+  q.classList.remove('show');
+  // 五份齐了就直接给结果，不用再点一次
+  if ((lastState && (lastState.materials || []).length)) S.view = 'results';
+  if (okCount) {
+    const d = S.data || {};
+    if (d.missing && d.missing.length)
+      toast(`已导入 ${okCount} 份，还差 ${d.missing.length} 份：${d.missing.join('、')}`, 'warn');
   }
-  await reload("");
 }
 
-$("#btnImport").onclick = () => $("#fileInput").click();
-$("#fileInput").onchange = e => {
-  const kind = pendingKind; pendingKind = "";
-  uploadFiles(e.target.files, kind);
-  e.target.value = "";
+async function loadDemo(){
+  const ok = await modal({
+    title: '用示例数据试用',
+    body: `<p>会生成 5 份<b>虚构的</b>示例 Excel（不包含任何客户数据），放进数据目录并计算一遍，方便先看效果。</p>
+           <p class="small muted">当前已导入的同类型文件会被移到 <span class="mono">archive/</span>，可以再导回来。</p>`,
+    ok: '生成示例数据'});
+  if (!ok) return;
+  try {
+    const j = await api('/api/demo', {method:'POST'});
+    if (j.state) apply(j.state);
+    S.view = 'results';
+    render();
+    toast('示例数据已就绪', 'ok', (j.notes || []).join('；'));
+  } catch(e){ toast('生成示例数据失败', 'err', e.message); }
+}
+
+async function refresh(){
+  try { apply(await api('/api/state')); }
+  catch(e){ renderError({stage:'error', error:e.message}); }
+}
+
+async function reload(week){
+  if (S.busy) return;
+  S.busy = true;
+  const btn = $('#btnReload'); const old = btn ? btn.textContent : '';
+  if (btn){ btn.disabled = true; btn.textContent = '计算中…'; }
+  try {
+    const j = await api('/api/reload' + (week !== undefined && week !== '' ? '?week=' + encodeURIComponent(week) : ''));
+    apply(j);
+    if (j.stage === 'ready') toast('已重新计算', 'ok', `${j.elapsed_ms} ms`);
+  } catch(e){
+    toast('重新计算失败', 'err', e.message);
+  } finally {
+    S.busy = false;
+    if (btn){ btn.disabled = false; btn.textContent = old || '重新计算'; }
+  }
+}
+
+/* =====================================================================
+   结果页
+   ===================================================================== */
+/** 按「仅系统值 / 含人工调整」取展示用的那一套数。 */
+function viewRow(m){
+  if (!S.showBase || !m.base) return m;
+  const b = m.base, weeks = (S.data.headers || []);
+  let worst = 0, firstGap = '';
+  b.shortage.forEach((v, i) => {
+    if (v < worst) worst = v;
+    if (v < 0 && !firstGap) firstGap = (weeks[i] || {}).label || '';
+  });
+  return Object.assign({}, m, {
+    stock: b.stock, fo: b.fo, openpo: b.openpo, total: b.total,
+    shortage: b.shortage, order: b.order, intake: b.intake, supply: b.supply,
+    worst_gap: worst, gap_week: firstGap,
+    risk: !m.manual && (b.total < 0 || worst < 0),
+    _base: true,
+  });
+}
+
+function filtered(){
+  const d = S.data; const f = S.filter;
+  let rows = (d.materials || []).map(viewRow);
+  if (f.q){
+    const q = f.q.toLowerCase();
+    rows = rows.filter(m => (m.pn+' '+m.spec+' '+m.mfr+' '+m.ph+' '+(m.type||'')).toLowerCase().includes(q));
+  }
+  if (f.only === 'risk') rows = rows.filter(m => m.risk || m.worst_gap < 0);
+  else if (f.only === 'fo') rows = rows.filter(m => m.fo < 0);
+  else if (f.only === 'manual') rows = rows.filter(m => m.manual);
+  else if (f.only === 'nodata') rows = rows.filter(m => !m.manual && !m.has_data);
+  if (f.mfr) rows = rows.filter(m => (m.mfr||'') === f.mfr);
+  const sorters = {
+    risk: (a,b) => (a.manual - b.manual) || (a.total - b.total) || a.pn.localeCompare(b.pn),
+    gap:  (a,b) => (a.worst_gap - b.worst_gap) || (a.total - b.total),
+    pn:   (a,b) => a.pn.localeCompare(b.pn),
+    stock:(a,b) => (a.stock - b.stock),
+    week: (a,b) => String(a.gap_week).localeCompare(String(b.gap_week)),
+  };
+  return rows.sort(sorters[f.sort] || sorters.risk);
+}
+
+function renderResults(d){
+  const st = d.stats || {};
+  const mfrs = Array.from(new Set((d.materials||[]).map(m => m.mfr).filter(Boolean))).sort();
+  const rows = filtered();
+  const riskN = st.risk || 0, manualN = st.manual || 0;
+  const counts = d.problem_counts || {};
+  const badN = (counts.block||0) + (counts.warn||0);
+
+  const kpis = [
+    {t:'风险物料', v: riskN + ' 组', s:`共 ${st.materials||0} 组，其中人工 ${manualN} 组`,
+     cls: riskN ? 'neg' : 'pos'},
+    {t:'最大缺口（Total）', v: num(st.worst_gap||0), s: worstName(d),
+     cls: (st.worst_gap||0) < 0 ? 'neg' : 'pos'},
+    {t:'缺口合计', v: num(st.gap_total||0), s:'所有物料 Total 负值求和',
+     cls: (st.gap_total||0) < 0 ? 'neg' : ''},
+    {t:'数据问题', v: String((d.problems||[]).length), s: badN ? `${badN} 条需处理` : '全部通过',
+     cls: badN ? 'neg' : 'pos'},
+    ...(d.has_overrides ? [{t:'人工调整', v: (d.override_count||0) + ' 处',
+      s: S.showBase ? '当前显示：仅系统值' : '当前显示：含人工调整',
+      cls: S.showBase ? '' : 'neg'}] : []),
+    {t:'当前周', v: d.current_label || '—', s:`预测到 ${d.forecast_end || '—'}`},
+    {t:'计算耗时', v: (d.elapsed_ms||0) + ' ms', s:`${(d.weeks||[]).length} 周 × ${rows.length} 组`},
+  ];
+
+  $('#screen').innerHTML = `
+  <div class="pad" style="padding-bottom:10px;flex:0 0 auto">
+    ${d.stage === 'incomplete' ? `<div class="banner warn"><div><b>结果不完整：</b>${esc(d.error||'有文件没通过校验')}
+      <div class="small">${esc(d.error_hint||'')}</div></div>
+      <button class="x" onclick="document.getElementById('btnDrawer').click()">查看问题</button></div>` : ''}
+    ${badN ? `<div class="banner info"><div>有 <b>${badN}</b> 条数据问题（${counts.block||0} 阻断 / ${counts.warn||0} 告警），
+      可能影响个别物料的数值。点右上角「问题」查看每一条的位置和修法。</div></div>` : ''}
+    ${S.edit ? `<div class="banner warn"><div><b>修改模式已开启：</b>
+      双击/直接点展开明细里的数量即可改，改完点底部「提交修改」并填写原因；
+      系统原始数据不会被覆盖，随时可以撤销。</div></div>` : ''}
+    <div class="kpis">${kpis.map(k =>
+      `<div class="kpi ${k.cls||''}"><div class="t">${esc(k.t)}</div>
+        <div class="v">${esc(k.v)}</div><div class="s">${esc(k.s||'')}</div></div>`).join('')}
+    </div>
+  </div>
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="搜索 P/N、规格、供应商…" value="${esc(S.filter.q)}" aria-label="搜索">
+    <button class="chip ${S.filter.only==='all'?'on':''}" data-only="all">全部</button>
+    <button class="chip ${S.filter.only==='risk'?'on':''}" data-only="risk">只看有缺口 <span class="small">(${riskN})</span></button>
+    <button class="chip ${S.filter.only==='fo'?'on':''}" data-only="fo">只看实单缺料</button>
+    <button class="chip ${S.filter.only==='manual'?'on':''}" data-only="manual">人工组</button>
+    ${mfrs.length > 1 ? `<select id="mfr" class="chip" aria-label="按供应商筛选">
+      <option value="">全部供应商</option>
+      ${mfrs.map(m => `<option value="${esc(m)}"${S.filter.mfr===m?' selected':''}>${esc(m)}</option>`).join('')}
+    </select>` : ''}
+    <span class="small muted" style="margin-left:2px">右键点周列可设为当前周</span>
+    <div class="tb-right">
+      <button class="btn line sm" id="btnEdit">${S.edit ? '退出修改' : '修改数据'}</button>
+      ${d.has_overrides ? `<button class="btn line sm" id="btnBase">${S.showBase ? '切回含人工调整' : '切换到仅系统值'}</button>` : ''}
+      <select id="sort" class="chip" aria-label="排序">
+        <option value="risk"${S.filter.sort==='risk'?' selected':''}>缺口优先</option>
+        <option value="gap"${S.filter.sort==='gap'?' selected':''}>最大缺口</option>
+        <option value="week"${S.filter.sort==='week'?' selected':''}>最早缺口周</option>
+        <option value="stock"${S.filter.sort==='stock'?' selected':''}>库存最少</option>
+        <option value="pn"${S.filter.sort==='pn'?' selected':''}>P/N 字母</option>
+      </select>
+      <button class="btn line sm" id="toggleAll">${S.allOpen?'收起明细':'展开全部明细'}</button>
+    </div>
+  </div>
+  <div class="tablewrap" id="tablewrap">
+    ${rows.length ? buildTable(d, rows) : emptyFilter()}
+  </div>`;
+
+  bindResults();
+  renderEditBar();
+  $('#screen').scrollTop = 0;
+}
+
+function worstName(d){
+  const r = (d.materials||[]).filter(m => !m.manual).sort((a,b)=>a.total-b.total)[0];
+  if (!r) return '';
+  return `${r.pn} ${r.gap_week ? '· 首缺 ' + r.gap_week : ''}`;
+}
+
+function emptyFilter(){
+  return `<div class="empty"><div class="big">没有符合筛选条件的物料</div>
+    <div>试试清空搜索框，或点「全部」。</div></div>`;
+}
+
+function ovSet(m){
+  const s = new Set();
+  (m.overridden || []).forEach(p => { if (Array.isArray(p)) s.add(p[0] + '|' + p[1]); });
+  return s;
+}
+
+function cellInput(m, series, iso, value, old, extra){
+  const pv = pendingVal(m.key, series, iso);
+  const shown = pv === null ? value : pv;
+  return `<input class="cellinp" type="number" min="0" step="1"
+    value="${Number(shown) || 0}"
+    data-key="${esc(m.key)}" data-series="${esc(series)}" data-week="${esc(iso)}"
+    data-old="${Number(old) || 0}" data-pn="${esc(m.pn)}"
+    aria-label="${esc(m.pn)} ${esc(series)} ${esc(iso || '库存')}"
+    ${pv !== null ? 'style="background:#fff4e0;border-color:#e9c07a"' : ''}
+    ${extra || ''}>`;
+}
+
+function buildTable(d, rows){
+  const weeks = d.headers || [];
+  const scale = (d.stats && d.stats.scale) || 1;
+  const editing = S.edit && !S.showBase;
+  const head = `<thead><tr>
+    <th class="l" style="min-width:168px;width:168px">P/N / 物料</th>
+    <th class="l2" style="min-width:196px">规格描述</th>
+    <th style="min-width:76px">供应商</th>
+    <th style="min-width:52px">用量</th>
+    <th style="min-width:86px" title="库存（可修改）">Stock</th>
+    <th style="min-width:86px" title="库存 − 当前周及以后的全部实单">FO 缺</th>
+    <th style="min-width:86px" title="窗口内 Supply 合计">Open PO</th>
+    <th style="min-width:92px" title="(库存 + Open PO) − 窗口内(Order + Intake)">Total</th>
+    ${weeks.map(h => `<th class="wkcol ${h.past?'past':''} ${h.current?'cur':''}"
+        data-iso="${esc(h.iso)}" title="右键可把 ${esc(h.label)} 设为当前周">
+        ${h.week}<span class="wknum">${h.year}</span></th>`).join('')}
+  </tr></thead>`;
+
+  const body = rows.map(m => {
+    const open = S.open.has(m.key);
+    const ovs = S.showBase ? new Set() : ovSet(m);
+    const badges = [
+      m.risk ? '<span class="tag risk">缺</span>' : '',
+      m.manual ? '<span class="tag manual">人工</span>' : '',
+      m.needs_review ? '<span class="tag review">待补</span>' : '',
+      (m.overridden && m.overridden.length) ? `<span class="tag ov">改 ${m.overridden.length}</span>` : '',
+    ].join('');
+    const sub = m.manual ? '越南人工维护 · 不自动计算'
+      : (m.gap_week ? `首缺 ${m.gap_week}${m.worst_gap<0?` · 最深 ${fmtc(m.worst_gap)}`:''}` : '无缺口');
+
+    const stockOv = ovs.has('stock|');
+    const stockBase = m.base ? m.base.stock : m.stock;
+    const stockCell = (editing && !m.manual)
+      ? cellInput(m, 'stock', '', m.stock, stockBase)
+      : `<span title="${num(m.stock)}">${fmtc(m.stock) || '<span class="zero">0</span>'}</span>`;
+    const stockAttr = (stockOv && !editing) ? 'class="ovcell" title="人工调整过：点『问题/记录』查看原因"' : '';
+    const stockTitle = editing ? '' : `title="${num(m.stock)}"`;
+
+    let h = `<tr class="mat ${m.manual?'manualrow':''} ${editing?'editing':''}"
+        tabindex="0" data-key="${esc(m.key)}" aria-expanded="${open}">
+      <td class="l"><span class="pn">${esc(m.pn)}</span>${badges}
+        <div class="rowsub">${esc(sub)}</div></td>
+      <td class="l2"><span class="desc" title="${esc(m.spec)}">${esc(m.spec || '—')}</span>
+        ${m.type ? `<div class="rowsub">${esc(m.type)}</div>` : ''}</td>
+      <td style="text-align:left">${esc(m.mfr || '—')}</td>
+      <td>${m.usage ? esc(String(m.usage)) : '—'}</td>
+      <td ${stockAttr} ${stockTitle} style="text-align:right">${stockCell}</td>
+      <td style="font-weight:${m.fo<0?600:400};color:${m.fo<0?'var(--red)':'inherit'}"
+          title="${num(m.fo)}">${fmtc(m.fo) || '<span class="zero">0</span>'}</td>
+      <td title="${num(m.openpo)}">${fmtc(m.openpo) || '<span class="zero">0</span>'}</td>
+      <td title="${num(m.total)}" style="${heat(m.total, scale)}font-weight:600">
+          ${fmtc(m.total) || '<span class="zero">0</span>'}</td>
+      ${weeks.map((h,i) => `<td class="${h.past?'pastcol':''} ${h.current?'curcol':''}"
+          style="${heat(m.shortage[i], scale)}" title="${esc(h.iso)}：${num(m.shortage[i])}">
+          ${fmtc(m.shortage[i])}</td>`).join('')}
+    </tr>`;
+
+    const det = [
+      ['Order 实单', 'order', m.order, '833 要求入库交期，整体提前一周 × 用量'],
+      ['Intake 预测', 'intake', m.intake, 'FCST Unconstr Snapshot × 用量，不偏移'],
+      ['Supply 来料', 'supply', m.supply, '未交货订单到货时间，不偏移'],
+      ['Shortage 缺口', 'shortage', m.shortage, '库存 + 累计 Supply − 累计 Order − 累计 Intake'],
+    ];
+    det.forEach(([label, series, arr, tip]) => {
+      const isGap = series === 'shortage';
+      const baseArr = (m.base && !isGap) ? m.base[series] : null;
+      h += `<tr class="detail ${open?'':'hide'}" data-parent="${esc(m.key)}">
+        <td class="l" title="${esc(tip)}">${label}</td>
+        <td class="l2"><span class="small muted">${esc(tip)}</span></td>
+        <td></td><td></td><td></td><td></td><td></td><td></td>
+        ${weeks.map((h,i) => {
+          const ov = !isGap && ovs.has(series + '|' + h.iso);
+          const old = baseArr ? baseArr[i] : arr[i];
+          const inner = (editing && !m.manual && !isGap)
+            ? cellInput(m, series, h.iso, arr[i], old)
+            : fmtc(arr[i]);
+          const cls = [
+            h.past ? 'pastcol' : '', h.current ? 'curcol' : '',
+            (ov && !editing) ? 'ovcell' : '',
+          ].join(' ');
+          const style = isGap ? heat(arr[i], scale) : '';
+          const title = ov && !editing
+            ? '人工调整过（原值 ' + num(old) + '）'
+            : `${h.iso}：${num(arr[i])}`;
+          return `<td class="${cls}" style="${style}" title="${esc(title)}">${inner}</td>`;
+        }).join('')}
+      </tr>`;
+    });
+    return h;
+  }).join('');
+
+  return `<table>${head}<tbody>${body}</tbody></table>`;
+}
+
+function heat(v, scale){
+  if (!v) return '';
+  const a = Math.min(Math.abs(v) / (scale || 1), 1);
+  return v < 0
+    ? `background:rgba(191,58,43,${(0.06 + 0.46*a).toFixed(3)});`
+    : `background:rgba(26,127,85,${(0.05 + 0.32*a).toFixed(3)});`;
+}
+
+function bindResults(){
+  const q = $('#q');
+  if (q){
+    let t;
+    q.oninput = e => {
+      clearTimeout(t);
+      t = setTimeout(() => { S.filter.q = e.target.value.trim();
+        const pos = e.target.selectionStart; render(); const el = $('#q');
+        if (el){ el.focus(); el.setSelectionRange(pos,pos); } }, 180);
+    };
+  }
+  $$('[data-only]').forEach(b => b.onclick = () => { S.filter.only = b.dataset.only; render(); });
+  const mfr = $('#mfr');
+  if (mfr) mfr.onchange = e => { S.filter.mfr = e.target.value; render(); };
+  const sort = $('#sort');
+  if (sort) sort.onchange = e => { S.filter.sort = e.target.value; render(); };
+  const ta = $('#toggleAll');
+  if (ta) ta.onclick = () => { S.allOpen = !S.allOpen; S.open = new Set();
+    if (S.allOpen) filtered().forEach(m => S.open.add(m.key)); render(); };
+
+  const be = $('#btnEdit');
+  if (be) be.onclick = () => {
+    S.edit = !S.edit;
+    if (S.edit){
+      S.showBase = false;
+      S.allOpen = true;
+      filtered().forEach(m => S.open.add(m.key));
+      toast('已进入修改模式', 'warn', '点开明细行直接改数量，改完点底部「提交修改」', 5200);
+    } else {
+      if (S.pending.size){
+        // 退出前确认丢弃
+        modal({title:'放弃未提交的修改？',
+          body:`<p>还有 <b>${S.pending.size}</b> 处改动没提交，退出会丢掉。</p>`,
+          ok:'放弃改动', okKind:'danger'}).then(ok => {
+            S.pending.clear(); S.edit = false; render();
+          });
+        return;
+      }
+      S.edit = false;
+    }
+    render();
+  };
+  const bb = $('#btnBase');
+  if (bb) bb.onclick = () => {
+    S.showBase = !S.showBase;
+    S.edit = false; S.pending.clear();
+    render();
+    toast(S.showBase ? '已切换到系统值' : '已切回含人工调整', 'ok',
+          S.showBase ? '这一列是程序算出来的原始结果' : '叠加了人工修改的结果');
+  };
+
+  $$('.cellinp').forEach(inp => {
+    inp.onclick = e => e.stopPropagation();
+    inp.onmousedown = e => e.stopPropagation();
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') inp.blur(); };
+    inp.onchange = () => {
+      const { key, series, week, old } = inp.dataset;
+      const id = key + '|' + series + '|' + week;
+      const val = Number(inp.value);
+      if (!isFinite(val) || val < 0){
+        toast('数量必须是非负数字', 'warn');
+        inp.value = old;
+        S.pending.delete(id);
+        renderEditBar();
+        return;
+      }
+      if (Math.abs(val - Number(old)) < 1e-9){
+        S.pending.delete(id);
+        inp.closest('td').classList.remove('ovcell');
+      } else {
+        S.pending.set(id, { key, series, week, value: val,
+                            old: Number(old), pn: inp.dataset.pn });
+        inp.closest('td').classList.add('ovcell');
+      }
+      renderEditBar();
+    };
+  });
+
+  $$('tr.mat').forEach(tr => {
+    const toggle = () => {
+      const k = tr.dataset.key;
+      S.open.has(k) ? S.open.delete(k) : S.open.add(k);
+      const open = S.open.has(k);
+      $$(`tr.detail[data-parent="${cssEsc(k)}"]`).forEach(x => x.classList.toggle('hide', !open));
+      tr.setAttribute('aria-expanded', String(open));
+    };
+    tr.onclick = toggle;
+    tr.onkeydown = e => {
+      if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); toggle(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+        e.preventDefault();
+        const all = $$('tr.mat');
+        const i = all.indexOf(tr);
+        const next = all[i + (e.key === 'ArrowDown' ? 1 : -1)];
+        if (next) next.focus();
+      }
+    };
+  });
+}
+
+function cssEsc(s){
+  return (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&');
+}
+
+/* =====================================================================
+   修改模式：待提交 / 确认 / 提交
+   ===================================================================== */
+function pendingVal(key, series, week){
+  const p = S.pending.get(key + '|' + series + '|' + week);
+  return p ? p.value : null;
+}
+
+function renderEditBar(){
+  const bar = $('#editbar');
+  if (!bar) return;
+  if (!S.edit || S.view !== 'results'){
+    bar.classList.remove('show'); bar.innerHTML = '';
+    return;
+  }
+  const n = S.pending.size;
+  bar.innerHTML = `<span class="dot"></span>
+    <span>修改模式 · ${n ? `<b>${n}</b> 处待提交` : '点开明细行直接改数量'}</span>
+    <button id="ebDrop" ${n?'':'disabled'}>放弃</button>
+    <button id="ebSubmit" class="go" ${n?'':'disabled'}>提交修改…</button>`;
+  bar.classList.add('show');
+  const drop = $('#ebDrop');
+  if (drop) drop.onclick = async () => {
+    const ok = await modal({title:'放弃这些修改？',
+      body:`<p>共 <b>${n}</b> 处，放弃后不会留下任何记录。</p>`,
+      ok:'放弃', okKind:'danger'});
+    if (ok){ S.pending.clear(); render(); } else { renderEditBar(); }
+  };
+  const sub = $('#ebSubmit');
+  if (sub) sub.onclick = () => submitPending();
+}
+
+async function submitPending(){
+  const changes = Array.from(S.pending.values());
+  if (!changes.length) return;
+  const labels = (S.data && S.data.series_labels) || {};
+  const rowsHtml = changes.slice(0, 60).map(c =>
+    `<tr><td><span class="mono">${esc(c.pn)}</span></td>
+      <td>${esc(labels[c.series] || c.series)}</td>
+      <td>${esc(c.week || '库存')}</td>
+      <td class="num">${num(c.old)}</td>
+      <td class="num"><b>${num(c.value)}</b></td></tr>`).join('');
+  await modal({
+    title: '确认提交修改',
+    body: `<p>以下 <b>${changes.length}</b> 处改动会叠加在系统数据之上（系统原始数据不改），
+            提交后缺口立即重算，并写入调整记录。</p>
+      <div class="changes"><table>
+        <thead><tr><th>物料</th><th>行</th><th>周</th><th>原值</th><th>改为</th></tr></thead>
+        <tbody>${rowsHtml}</tbody></table></div>
+      ${changes.length > 60 ? `<div class="small muted">仅显示前 60 处</div>` : ''}
+      <label class="small" style="display:block;margin-top:8px">修改原因（必填，会写进记录）</label>
+      <input class="reasonbox" id="ovReason" maxlength="100"
+             placeholder="例如：供应商承诺 8000 推迟到 WK2710">
+      <div class="warnline">提交后如需回退，可在「原始数据 → 导入 / 调整记录」逐条撤销。</div>`,
+    ok: '确认提交', okKind: 'danger',
+    onOk: async () => {
+      const el = $('#ovReason');
+      const reason = el ? el.value.trim() : '';
+      if (reason.length < 2){ toast('请填写修改原因', 'warn', '至少 2 个字'); if (el) el.focus(); return false; }
+      try {
+        const j = await api('/api/overrides/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reason,
+            changes: changes.map(c => ({ key: c.key, series: c.series,
+                                         week: c.week, value: c.value })),
+          }),
+        });
+        if (!j.ok) throw new Error(j.error || '提交失败');
+        S.pending.clear(); S.edit = false; S.showBase = false;
+        apply(j.state);
+        renderEditBar();
+        toast(j.message || '已提交', 'ok', '可在「原始数据 → 导入 / 调整记录」查看');
+        return true;
+      } catch(e){
+        toast('提交失败', 'err', e.message, 8000);
+        return false;
+      }
+    },
+  });
+  renderEditBar();
+}
+
+/* =====================================================================
+   更换数据目录（服务端弹原生选择框，浏览器只发请求）
+   ===================================================================== */
+async function changeDataDir(){
+  const cur = (S.data && S.data.data_dir) || '';
+  const ok = await modal({
+    title: '更换数据目录',
+    body: `<p>当前目录：<span class="mono">${esc(cur)}</span></p>
+      <p>点「选择新目录」后会弹出一个文件夹选择窗口。换过去只影响之后读写，
+         <b>旧目录里的文件不会被移动或删除</b>。</p>
+      <p class="small muted">如果没弹窗，可以直接在下一个对话框里粘贴路径。</p>`,
+    ok: '选择新目录', cancel: '取消',
+  });
+  if (!ok) return;
+  try {
+    const j = await api('/api/data-dir/pick', {method: 'POST'});
+    if (j.ok){
+      apply(j.state);
+      toast(j.message || '已切换数据目录', 'ok');
+      return;
+    }
+    if (j.cancelled) { toast('已取消', 'warn'); return; }
+    await manualDataDir(j.hint || j.error || '没能弹出选择框');
+  } catch(e){
+    await manualDataDir(e.message);
+  }
+}
+
+async function manualDataDir(hint){
+  let value = '';
+  const ok = await modal({
+    title: '输入数据目录',
+    body: `<p class="small">${esc(hint || '')}</p>
+      <label class="small" style="display:block;margin-top:8px">目录绝对路径（不存在会自动创建）</label>
+      <input class="reasonbox" id="dirInput" placeholder="D:\\GMR\\data">
+      <div class="warnline">可以从资源管理器地址栏复制路径粘贴进来。</div>`,
+    ok: '切换到此目录',
+    onOk: () => {
+      const el = $('#dirInput');
+      value = (el ? el.value : '').trim();
+      if (!value){ toast('请输入路径', 'warn'); return false; }
+      return true;
+    },
+  });
+  if (!ok || !value) return;
+  try {
+    const j = await api('/api/data-dir', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({path: value}),
+    });
+    if (!j.ok) throw new Error(j.error || '切换失败');
+    apply(j.state);
+    toast(j.message || '已切换数据目录', 'ok');
+  } catch(e){
+    toast('切换失败', 'err', e.message, 8000);
+  }
+}
+
+/* =====================================================================
+   右键周列 → 设为当前周
+   ===================================================================== */
+function bindScreenOnce(){
+  const screen = $('#screen');
+  screen.addEventListener('contextmenu', e => {
+    const th = e.target.closest('th[data-iso]');
+    if (!th) return;
+    e.preventDefault();
+    openWeekMenu(e.clientX, e.clientY, th.dataset.iso);
+  });
+  document.addEventListener('click', e => {
+    if (!e.target.closest('#ctx')) $('#ctx').classList.remove('show');
+  });
+  document.addEventListener('scroll', () => $('#ctx').classList.remove('show'), true);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') $('#ctx').classList.remove('show');
+  });
+}
+
+function openWeekMenu(x, y, iso){
+  const ctx = $('#ctx');
+  const cur = S.data && S.data.current_week;
+  ctx.innerHTML = `
+    <div class="hint" style="border:none;padding:4px 10px 1px">周列 ${esc(iso)}</div>
+    ${iso === cur
+      ? `<div class="it" style="color:#8b9bab;cursor:default">已经是当前周</div>`
+      : `<button class="it" id="ctxSet">把 <b>${esc(iso)}</b> 设为当前周</button>`}
+    <button class="it" id="ctxClose">取消</button>
+    <div class="hint">切换当前周后，FO 缺 / Open PO / Total 与缺口起点会按这一周重算</div>`;
+  ctx.style.left = Math.max(6, Math.min(x, window.innerWidth - 250)) + 'px';
+  ctx.style.top = Math.max(6, Math.min(y, window.innerHeight - 150)) + 'px';
+  ctx.classList.add('show');
+  const set = $('#ctxSet');
+  if (set) set.onclick = () => { ctx.classList.remove('show'); reload(iso); };
+  const cl = $('#ctxClose');
+  if (cl) cl.onclick = () => ctx.classList.remove('show');
+}
+
+/* =====================================================================
+   原始数据（导入的 5 类表 + 记录）
+   ===================================================================== */
+const DTABS = [
+  ['gmr', 'GMR 物料'], ['fcst', '客户预测'], ['orders', '833 订单'],
+  ['undelivered', '未交货订单'], ['stock', '物料盘算'],
+  ['audit', '导入 / 调整记录'],
+];
+const PAGE = 100;
+
+function renderData(d){
+  const tab = S.dataTab;
+  $('#screen').innerHTML = `
+    <div class="pad" style="padding-bottom:8px;flex:0 0 auto"><div class="center">
+      <div class="banner info" style="margin-bottom:10px"><div>
+        这里是<b>导入进来的原始表格</b>（只读）和每次导入、人工调整的记录；
+        计算后的缺口在「缺口看板」。
+      </div></div>
+      <div class="datatabs">${DTABS.map(([k, n]) =>
+        `<button class="dtab ${tab===k?'on':''}" data-dtab="${k}">${n}</button>`).join('')}</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input type="search" id="rawq" placeholder="在这些记录里搜索（P/N、12NC、型号、备注…）"
+               value="${esc(S.dataQ)}"
+               style="width:320px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:#fff">
+        <span class="small muted" id="rawmeta">正在读取…</span>
+      </div>
+    </div></div>
+    <div class="pad" style="flex:1;min-height:0;overflow:auto;padding-top:10px"><div class="center">
+      <div id="rawBox"><div class="empty">正在读取…</div></div>
+    </div></div>`;
+  $$('[data-dtab]').forEach(b => b.onclick = () => {
+    S.dataTab = b.dataset.dtab; S.dataQ = ''; S.dataOffset = 0;
+    render();
+  });
+  const q = $('#rawq');
+  if (q){
+    let t;
+    q.oninput = e => {
+      clearTimeout(t);
+      t = setTimeout(() => { S.dataQ = e.target.value.trim(); S.dataOffset = 0; loadRaw(); }, 220);
+    };
+  }
+  loadRaw();
+}
+
+async function loadRaw(){
+  const box = $('#rawBox');
+  if (!box) return;
+  const tab = S.dataTab;
+  try {
+    if (tab === 'audit'){ renderAudit(await api('/api/audit')); return; }
+    const j = await api(`/api/raw?kind=${encodeURIComponent(tab)}&q=${encodeURIComponent(S.dataQ)}`
+      + `&offset=${S.dataOffset}&limit=${PAGE}`);
+    if (!j.ok){ box.innerHTML = `<div class="empty">${esc(j.error || '没有可浏览的数据')}</div>`; return; }
+    const meta = $('#rawmeta');
+    if (meta) meta.textContent = `${j.file || ''} · 共 ${j.total} 条` +
+      (S.dataQ ? ` · 匹配 ${j.matched}` : '');
+    const head = j.columns.map(c => `<th>${esc(c)}</th>`).join('');
+    const body = j.rows.map(r => `<tr>${r.map(v =>
+      `<td class="${typeof v === 'number' ? 'num' : ''}">${esc(v === null || v === undefined ? '' : v)}</td>`
+    ).join('')}</tr>`).join('');
+    const from = j.matched ? j.offset + 1 : 0;
+    const to = Math.min(j.offset + PAGE, j.matched);
+    box.innerHTML = `
+      <div class="rawbox">
+        <table class="dtable"><thead><tr>${head}</tr></thead>
+        <tbody>${body || `<tr><td colspan="${j.columns.length}" class="muted">没有匹配的记录</td></tr>`}</tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button class="btn line sm" id="pPrev" ${j.offset > 0 ? '' : 'disabled'}>← 上一页</button>
+        <span>第 ${from}–${to} 条 / 共 ${j.matched} 条${S.dataQ ? `（全部 ${j.total}）` : ''}</span>
+        <button class="btn line sm" id="pNext" ${to < j.matched ? '' : 'disabled'}>下一页 →</button>
+        <span class="small">每页 ${PAGE} 条</span>
+      </div>`;
+    const prev = $('#pPrev'); if (prev) prev.onclick = () => { S.dataOffset = Math.max(0, S.dataOffset - PAGE); loadRaw(); };
+    const next = $('#pNext'); if (next) next.onclick = () => { S.dataOffset += PAGE; loadRaw(); };
+  } catch(e){
+    box.innerHTML = `<div class="empty">读取失败：${esc(e.message)}</div>`;
+  }
+}
+
+function renderAudit(j){
+  const box = $('#rawBox');
+  if (!box) return;
+  const labels = j.series_labels || {};
+  const ovs = j.overrides || [];
+  const imports = j.imports || [];
+  const ovRows = ovs.map(o => `<tr>
+      <td class="small">${esc(o.at_text)}</td>
+      <td><span class="mono">${esc(o.pn)}</span></td>
+      <td>${esc(labels[o.series] || o.series)}</td>
+      <td>${esc(o.week || '库存')}</td>
+      <td class="num">${o.prev === null ? '—' : num(o.prev)}</td>
+      <td class="num"><b>${num(o.value)}</b></td>
+      <td class="small">${esc(o.reason)}</td>
+      <td><button class="btn line sm" data-unset="${esc(o.id)}">撤销</button></td>
+    </tr>`).join('');
+  const imRows = imports.map(h => `<tr>
+      <td class="small">${esc(h.at_text || '')}</td>
+      <td>${esc((j.labels || {})[h.kind] || h.kind)}</td>
+      <td class="mono small">${esc(h.name)}</td>
+      <td class="num">${h.rows || ''}</td>
+      <td class="small muted">${esc(h.note || '')}</td>
+    </tr>`).join('');
+  const meta = $('#rawmeta');
+  if (meta) meta.textContent = `人工调整 ${ovs.length} 条 · 导入记录 ${imports.length} 条`;
+
+  box.innerHTML = `
+    <div style="font-size:13px;font-weight:600;margin:2px 0 6px">
+      人工调整记录 <span class="small muted">（系统数据未被覆盖；撤销后立即回到计算值）</span></div>
+    ${ovs.length ? `<div class="rawbox" style="max-height:42vh">
+      <table class="dtable"><thead><tr>
+        <th>时间</th><th>物料</th><th>行</th><th>周</th><th>原值</th><th>改为</th>
+        <th>原因</th><th></th></tr></thead>
+        <tbody>${ovRows}</tbody></table></div>`
+      : `<div class="empty" style="padding:22px"><div class="big">还没有人工调整</div>
+           <div>在「缺口看板」点「修改数据」即可开始。</div></div>`}
+    ${ovs.length ? `<div class="pager"><button class="btn line sm" id="ovClear">清空全部调整</button></div>` : ''}
+    <div style="font-size:13px;font-weight:600;margin:20px 0 6px">导入记录</div>
+    ${imports.length ? `<div class="rawbox" style="max-height:32vh">
+      <table class="dtable"><thead><tr>
+        <th>时间</th><th>类型</th><th>文件</th><th>行数</th><th>备注</th></tr></thead>
+        <tbody>${imRows}</tbody></table></div>`
+      : `<div class="empty" style="padding:22px">还没有导入记录</div>`}`;
+
+  $$('[data-unset]').forEach(b => b.onclick = async () => {
+    const ok = await modal({title:'撤销这条调整？',
+      body:'<p>撤销后该格恢复为系统计算值，缺口会重算。</p>', ok:'撤销', okKind:'danger'});
+    if (!ok) return;
+    try {
+      const r = await api('/api/overrides/delete?id=' + encodeURIComponent(b.dataset.unset),
+                          {method:'POST'});
+      if (!r.ok) throw new Error(r.error || '撤销失败');
+      apply(r.state);
+      toast('已撤销', 'ok');
+      render();
+    } catch(e){ toast('撤销失败', 'err', e.message); }
+  });
+  const clr = $('#ovClear');
+  if (clr) clr.onclick = async () => {
+    const ok = await modal({title:'清空全部人工调整？',
+      body:`<p>将删除全部 <b>${ovs.length}</b> 条调整记录，缺口回到系统值。此操作不可撤销。</p>`,
+      ok:'清空', okKind:'danger'});
+    if (!ok) return;
+    try {
+      const r = await api('/api/overrides/clear', {method:'POST'});
+      apply(r.state); toast(`已清空 ${r.removed} 条`, 'ok'); render();
+    } catch(e){ toast('清空失败', 'err', e.message); }
+  };
+}
+
+/* =====================================================================
+   导出
+   ===================================================================== */
+$('#btnExport').onclick = async () => {
+  const btn = $('#btnExport');
+  if (btn.disabled) return;
+  btn.disabled = true; const old = btn.textContent; btn.textContent = '检查中…';
+  try {
+    const chk = await api('/api/export/check');
+    if (!chk.ok){
+      await modal({title:'现在还不能导出', body:`<p>${esc(chk.error||'')}</p>
+        ${chk.hint?`<p class="small muted">${esc(chk.hint)}</p>`:''}`, ok:'知道了', cancel:null});
+      return;
+    }
+    const probs = chk.problems || [];
+    const body = `<p>将把计算结果写回 <b>${esc((S.data&&S.data.template)||'GMR 表')}</b> 的副本，
+      原文件不会被改动。</p>
+      ${probs.length ? `<p class="small" style="margin-top:8px"><b>导出前检查：</b></p>
+        <ul class="small">${probs.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+      <p class="small muted" style="margin-top:8px">
+        已写入 ${chk.written} 组，跳过人工组 ${chk.skipped_manual} 组，
+        与模板原值不同的格数 ${chk.diffs}。</p>`;
+    const go = await modal({title:'导出 GMR 表', body, ok:'下载 Excel', cancel:'先不导'});
+    if (!go) return;
+    const r = await fetch('/api/export');
+    if (!r.ok){
+      let msg = '导出失败';
+      try { const j = await r.json(); msg = j.error || msg; } catch(e){}
+      throw new Error(msg);
+    }
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'GMR_' + ((S.data && S.data.current_week) || 'export') + '.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    toast('已开始下载', 'ok', '文件名即本周版本号');
+  } catch(e){
+    toast('导出失败', 'err', e.message, 7000);
+  } finally {
+    btn.disabled = false; btn.textContent = old || '导出 GMR 表';
+  }
 };
 
-/* 拖拽 */
-let dragDepth = 0;
-window.addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; $("#dropmask").classList.add("show"); });
-window.addEventListener("dragover", e => e.preventDefault());
-window.addEventListener("dragleave", e => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; $("#dropmask").classList.remove("show"); } });
-window.addEventListener("drop", e => {
-  e.preventDefault(); dragDepth = 0; $("#dropmask").classList.remove("show");
-  if (e.dataTransfer && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+/* =====================================================================
+   抽屉
+   ===================================================================== */
+$('#btnDrawer').onclick = () => { $('#drawer').classList.add('show'); renderDrawer(); };
+$('#drawerClose').onclick = () => $('#drawer').classList.remove('show');
+$('#drawer').onclick = e => { if (e.target.id === 'drawer') $('#drawer').classList.remove('show'); };
+$$('#drawerTabs .tab').forEach(t => t.onclick = () => {
+  S.drawerTab = t.dataset.tab;
+  $$('#drawerTabs .tab').forEach(x => x.classList.toggle('on', x === t));
+  renderDrawer();
 });
 
-/* ---------------- 渲染 ---------------- */
-const KIND_INFO = [
-  {k:"gmr", n:"① GMR 表", file:"KingUnion GMR WKxxxx.xlsx",
-   use:"物料清单（P/N、用量、覆盖哪些 12NC）+ Stock / Open PO 两列，同时作为导出模板。"},
-  {k:"fcst", n:"② 客户预测 FCST", file:"WKxxxx FCST KingUnion.xlsm",
-   use:"算 Intake 行：取「Vendor Intake Plan - Unconstr - Snapshot」的周数量。"},
-  {k:"orders", n:"③ 833 订单表", file:"833订单管理表-*.xlsx",
-   use:"算 Order 行：取「要求入库交期 + 数量」，整体提前一周。"},
-  {k:"undelivered", n:"④ 未交货订单", file:"金鼎胜未交货订单-*.xlsx",
-   use:"算 Supply 行：取「到货时间 + 出货数量」，不移动时间。"},
-  {k:"stock", n:"⑤ 每周物料盘算", file:"每周物料盘算填写-*.xlsx",
-   use:"算 Stock：取「金鼎胜库存数量」。"},
-];
-
-function diagLine(d){
-  if (!d) return "";
-  const parts = [];
-  if (d.sheet) parts.push("工作表 <b>" + d.sheet + "</b>");
-  if (d.rows) parts.push("<b>" + d.rows + "</b> 行");
-  if (d.fields) parts.push("识别字段 <b>" + Object.keys(d.fields).length + "</b> 个");
-  let out = parts.join(" · ");
-  if (d.missing && d.missing.length)
-    out += ' <span class="bad">缺列：' + d.missing.join("、") + "</span>";
-  if (d.notes && d.notes.length)
-    out += ' <span class="bad">' + d.notes.join("；") + "</span>";
-  return out;
+function renderDrawer(){
+  const d = S.data || {};
+  const body = $('#drawerBody');
+  if (S.drawerTab === 'issues'){
+    const list = d.problems || [];
+    body.innerHTML = list.length ? `
+      <div class="small muted" style="margin-bottom:9px">
+        ${((d.problem_counts||{}).block||0)} 阻断 · ${((d.problem_counts||{}).warn||0)} 告警 ·
+        ${((d.problem_counts||{}).info||0)} 提示　
+        <button class="btn line sm" id="copyIssues">复制全部</button></div>
+      ${list.map(p => `<div class="issue ${esc(p.level)}">
+        <div class="hd"><span class="pill ${p.level==='block'?'bad':p.level==='warn'?'warn':'info'}">${LV[p.level]||''}</span>
+          <span>${esc(p.message)}</span></div>
+        <div class="meta">${esc(p.where || '')}</div>
+        ${p.hint ? `<div class="hint">${esc(p.hint)}</div>` : ''}
+      </div>`).join('')}`
+      : `<div class="empty"><div class="big">没有发现问题</div><div>5 份文件都读通了。</div></div>`;
+    const cp = $('#copyIssues');
+    if (cp) cp.onclick = () => { copyText(list.map(p => `[${LV[p.level]}] ${p.where} — ${p.message}${p.hint?'（'+p.hint+'）':''}`).join('\n'));
+      toast('已复制问题清单', 'ok'); };
+  } else if (S.drawerTab === 'unmatched'){
+    const u = d.unmatched || [];
+    body.innerHTML = u.length ? `
+      <p class="small muted">这些 12NC 出现在 FCST 或 833 里，但没有任何物料在 GMR 表 F 列认领它，
+      所以<b>没有计入需求</b>。把它们补到对应物料的「Including product 12NC」里即可。</p>
+      <table class="tbl2"><thead><tr><th>来源</th><th>12NC</th><th>数量</th><th>行数</th></tr></thead>
+      <tbody>${u.map(x => `<tr><td>${esc(x.source)}</td><td class="mono">${esc(x.code)}</td>
+        <td>${num(x.qty)}</td><td>${x.rows}</td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty"><div class="big">没有未归属的 12NC</div>
+         <div>FCST 与 833 里的需求都能对应到物料。</div></div>`;
+  } else if (S.drawerTab === 'sources'){
+    const reps = d.reports || [];
+    body.innerHTML = reps.length ? reps.map(r => `
+      <div class="issue ${r.level==='block'?'block':r.level==='warn'?'warn':'info'}">
+        <div class="hd"><span class="pill ${r.level==='ok'?'ok':r.level==='block'?'bad':r.level==='missing'?'gray':'warn'}">
+          ${esc(r.label || KIND_LABEL[r.kind] || r.kind)}</span>
+          <span class="mono small">${esc(r.file || '（未导入）')}</span></div>
+        <div class="meta">
+          ${r.sheet ? `工作表 ${esc(r.sheet)} · ` : ''}${r.rows ? r.rows + ' 行 · ' : ''}
+          ${r.size ? fmtSize(r.size) + ' · ' : ''}${r.header_row ? '表头第 ' + r.header_row + ' 行' : ''}</div>
+        <div class="meta">识别字段：${Object.entries(r.fields||{}).map(([k,v]) => `${esc(k)}→${esc(v)}`).join('、') || '—'}</div>
+        ${(r.notes||[]).length ? `<div class="hint">${(r.notes||[]).map(esc).join('；')}</div>` : ''}
+      </div>`).join('') : `<div class="empty">还没有导入任何文件</div>`;
+  } else {
+    body.innerHTML = helpHtml();
+  }
 }
 
-function renderEmpty(){
-  const files = DATA.files || [];
-  const byKind = {};
-  files.forEach(f => { if (f.kind) byKind[f.kind] = f; });
-  const srcMap = {};
-  (DATA.sources || []).forEach(x => { srcMap[x.kind] = x; });
-
-  $("#k-cur").textContent = "-"; $("#k-end").textContent = "-";
-  $("#k-mats").textContent = "-"; $("#k-gap").textContent = "-";
-  $("#summary").innerHTML = "";
-
-  const done = KIND_INFO.filter(x => byKind[x.k]).length;
-  $("#wrap").innerHTML = `
-    <div class="empty kinds">
-      <h2>${done ? "还差 " + (5 - done) + " 份数据" : "把 5 份 Excel 拖进来就能用"}</h2>
-      <p class="sub">每份数据用在哪一步都写在下面。也可以整体拖拽，程序会按表头自动识别。</p>
-      <div class="dropzone" id="dz">
-        <div class="big">拖拽文件到这里（可多选），或点这里选择</div>
-        <div class="hint">按表头识别类型；若识别不出，请用下面每张卡片右侧的按钮指定</div>
-      </div>
-      <div style="margin:18px 0 10px; color:#31536f; font-weight:600; font-size:13px">五份数据各自做什么</div>
-      ${KIND_INFO.map((x, i) => {
-        const f = byKind[x.k];
-        return `<div class="kind ${f ? "done" : ""}">
-          <div class="no">${f ? "✓" : i + 1}</div>
-          <div class="main">
-            <div class="ttl">${x.n}
-              ${f ? '<span class="badge2">已导入 · ' + f.name + "</span>" : ""}</div>
-            <div class="use">${x.use}</div>
-            <div class="fname">${x.file}</div>
-            ${f ? '<div class="diag">' + diagLine(srcMap[x.k]) + "</div>" : ""}
-          </div>
-          <div class="act"><button data-kind="${x.k}">选择文件</button></div>
-        </div>`;
-      }).join("")}
-      ${files.filter(f => !f.kind).map(f =>
-        `<div class="kind"><div class="no">?</div><div class="main">
-           <div class="ttl">未识别：${f.name}</div>
-           <div class="use">这份文件不属于上面 5 类，或表头被改过。可以删掉，或用卡片按钮重新指定类型导入。</div>
-         </div></div>`).join("")}
+function helpHtml(){
+  return `<div class="issue info">
+      <div class="hd">口径（2026-12-01 客户确认）</div>
+      <table class="tbl2" style="margin-top:6px">
+      <tr><th>行</th><th>来源</th><th>时间处理</th></tr>
+      <tr><td>Order</td><td>833 订单表「要求入库交期 + 数量」× 用量</td><td>整体提前一周</td></tr>
+      <tr><td>Intake</td><td>FCST「Unconstr Snapshot」× 用量</td><td>不偏移</td></tr>
+      <tr><td>Supply</td><td>未交货订单「到货时间 + 出货数量」</td><td>不偏移</td></tr>
+      <tr><td>Stock</td><td>每周物料盘算「金鼎胜库存数量」</td><td>每周快照</td></tr>
+      <tr><td>Shortage</td><td colspan="2">库存 + 累计 Supply − 累计 Order − 累计 Intake</td></tr>
+      </table>
+      <div class="hint">用量按 12NC 取 FCST 的 Base UOM to PCE；没有则用 GMR 的 Total Usage。</div>
+    </div>
+    <div class="issue info">
+      <div class="hd">窗口</div>
+      <div class="mt" style="margin-top:4px">
+      <b>FO 缺</b>：无窗口，库存 − 当前周及以后的全部实单。<br>
+      <b>Open PO / Total</b>：当前周 → 预测末尾周（滚动），不是固定 52 周。</div>
+    </div>
+    <div class="issue info">
+      <div class="hd">不会覆盖人工数据</div>
+      <div style="margin-top:4px">越南生产的两组物料整组人工维护，程序不计算、也不写回导出文件。</div>
+    </div>
+    <div class="issue info">
+      <div class="hd">刷新/换周</div>
+      <div style="margin-top:4px">顶部下拉可切换当前周（会重算）；改完 Excel 放回数据目录后点「重新计算」。</div>
     </div>`;
-
-  $("#dz").onclick = () => $("#fileInput").click();
-  document.querySelectorAll(".kind .act button").forEach(b => {
-    b.onclick = () => pickForKind(b.dataset.kind);
-  });
 }
 
-let pendingKind = "";
-function pickForKind(kind){
-  pendingKind = kind;
-  $("#fileInput").click();
+function copyText(t){
+  if (navigator.clipboard && navigator.clipboard.writeText)
+    return navigator.clipboard.writeText(t).catch(()=>fallbackCopy(t));
+  fallbackCopy(t);
+}
+function fallbackCopy(t){
+  const ta = document.createElement('textarea');
+  ta.value = t; ta.style.position='fixed'; ta.style.opacity='0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch(e){}
+  ta.remove();
 }
 
-function render(){
-  const d = DATA;
-  if (d.empty) { renderEmpty(); setAlerts({}); return; }
-
-  $("#k-cur").textContent = d.current_week;
-  $("#k-end").textContent = d.forecast_end;
-  $("#k-mats").textContent = d.materials.length;
-
-  const gap = d.materials.reduce((s,m) => s + Math.min(m.total, 0), 0);
-  $("#k-gap").textContent = fmt(gap) || "0";
-
-  const sel = $("#weekSel");
-  sel.innerHTML = d.headers.map(h =>
-    `<option value="${h.iso}">${h.gmr} (${h.iso})</option>`).join("");
-  sel.value = d.current_week;
-
-  const risks = d.materials.filter(m => m.total < 0);
-  const cards = [
-    {t:"风险物料", v: risks.length + " 组", s:"Total shortage < 0"},
-    {t:"最大缺口", v: fmt(Math.min(...d.materials.map(m => m.total))) || "0",
-     s: risks[0] ? (risks[0].pn + " " + (risks[0].spec || "").slice(0,14)) : "-", neg:true},
-    {t:"人工维护组", v: d.materials.filter(m => m.manual).length + " 组", s:"越南工厂数据，系统不覆盖"},
-    {t:"数据告警", v: String((d.alerts.warn||[]).length + (d.alerts.block||[]).length), s:"见右下角"},
-  ];
-  $("#summary").innerHTML = cards.map(c =>
-    `<div class="card"><div class="t">${c.t}</div>
-     <div class="v ${c.neg ? "neg" : ""}">${c.v}</div>
-     <div class="s">${c.s || ""}</div></div>`).join("");
-
-  let h = `<table><thead><tr>
-    <th class="l" style="min-width:150px">P/N</th>
-    <th class="l" style="min-width:210px">规格描述</th>
-    <th style="min-width:80px">供应商</th>
-    <th>用量</th><th>L/T</th><th>Stock</th><th>Open PO</th><th>Total</th>
-    ${d.headers.map(x => `<th title="${x.iso}">${x.week}</th>`).join("")}
-  </tr></thead><tbody>`;
-
-  d.materials.forEach((m, i) => {
-    const riskTag = m.total < 0 ? '<span class="tag risk">缺</span>' : "";
-    const manTag = m.manual ? '<span class="tag manual">人工</span>' : "";
-    h += `<tr class="group" data-i="${i}">
-      <td class="l"><span class="pn">${m.pn}</span>${riskTag}${manTag}</td>
-      <td class="l"><span class="desc" title="${m.spec || ''}">${m.spec || ''}</span></td>
-      <td style="text-align:left">${m.mfr || ''}</td>
-      <td>${m.usage || ''}</td><td>${m.lt || ''}</td>
-      <td>${fmt(m.stock)}</td><td>${fmt(m.openpo)}</td>
-      <td style="${color(m.total)}font-weight:600">${fmt(m.total)}</td>
-      ${m.shortage.map(v => `<td style="${color(v)}">${fmt(v)}</td>`).join("")}
-    </tr>`;
-    [["Order 实单", m.order], ["Intake 预测", m.intake],
-     ["Supply 来料", m.supply], ["Shortage 缺口", m.shortage]]
-      .forEach(([label, arr], k) => {
-        h += `<tr class="detail" data-parent="${i}" style="display:none">
-          <td class="l">${label}</td><td class="l"></td><td></td>
-          <td></td><td></td><td></td><td></td><td></td>
-          ${arr.map(v => `<td style="${k === 3 ? color(v) : ''}">${fmt(v)}</td>`).join("")}
-        </tr>`;
-      });
-  });
-  h += "</tbody></table>";
-  $("#wrap").innerHTML = h;
-
-  document.querySelectorAll("tr.group").forEach(tr => {
-    tr.addEventListener("click", () => {
-      const rows = document.querySelectorAll(`tr.detail[data-parent="${tr.dataset.i}"]`);
-      const open = rows[0] && rows[0].style.display !== "none";
-      rows.forEach(r => r.style.display = open ? "none" : "");
-    });
-  });
-
-  setAlerts(d.alerts);
-}
-
-function setAlerts(alerts){
-  const src = (DATA && DATA.sources) || [];
-  const srcHtml = src.length
-    ? src.map(d => `<div class="item"><b>${d.file}</b><br>
-        ${diagLine(d) || "—"}</div>`).join("")
-    : '<div class="item">—</div>';
-  const el = document.getElementById("srcBody");
-  if (el) el.innerHTML = srcHtml;
-
-  const list = [];
-  ["block","warn","info"].forEach(lv => (alerts[lv] || []).forEach(t => list.push(t)));
-  $("#alertCount").textContent = list.length;
-  $("#alertBody").innerHTML = list.length
-    ? list.map(t => `<div class="item">· ${t}</div>`).join("")
-    : '<div class="item">无告警</div>';
-}
-
-/* ---------------- 交互 ---------------- */
-$("#btnReload").onclick = () => reload($("#weekSel").value || "");
-$("#weekSel").onchange = e => reload(e.target.value);
-$("#alertsHead").onclick = () => $("#alerts").classList.toggle("collapsed");
-$("#btnQuit").onclick = async () => {
-  if (!confirm("退出 GMR 程序？")) return;
-  try { await fetch("/api/quit", { method: "POST" }); } catch (e) {}
-  document.body.innerHTML = '<div style="padding:60px;text-align:center;font-size:16px">'
+/* =====================================================================
+   顶栏事件
+   ===================================================================== */
+$('#btnReload').onclick = () => reload('');
+$$('#mainnav .navbtn').forEach(b => b.onclick = () => {
+  if (b.disabled) return;
+  S.view = b.dataset.view;
+  if (S.view === 'import'){ S.edit = false; S.pending.clear(); }
+  render();
+});
+$('#weekSel').onchange = e => reload(e.target.value);
+$('#btnQuit').onclick = async () => {
+  const ok = await modal({title:'退出 GMR 程序？',
+    body:'<p>本地服务会停止，这个页面随后失效。数据都保存在本地，下次打开还能继续。</p>',
+    ok:'退出', okKind:'danger'});
+  if (!ok) return;
+  try { await fetch('/api/quit', {method:'POST'}); } catch(e){}
+  document.body.innerHTML = '<div style="padding:70px;text-align:center;font-size:16px;color:#31485f">'
     + '程序已退出，可以直接关闭这个页面。</div>';
 };
-$("#btnExport").onclick = async () => {
-  const btn = $("#btnExport");
-  btn.disabled = true; btn.textContent = "生成中…";
-  try {
-    const r = await fetch("/api/export");
-    if (!r.ok) { const t = await r.json().catch(() => ({})); throw new Error(t.error || "导出失败"); }
-    const blob = await r.blob();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "GMR_" + (DATA.current_week || "export") + ".xlsx";
-    a.click(); URL.revokeObjectURL(a.href);
-  } catch (e) { alert("导出失败：" + e.message); }
-  finally { btn.disabled = false; btn.textContent = "导出 GMR 表"; }
-};
-
-/* ---------------- 启动 ---------------- */
-/*__DATA__*/
-window.onerror = function(m, src, ln, col){
-  const w = document.getElementById("wrap");
-  if (w) w.innerHTML = '<div class="err">JS 错误：' + m + ' (line ' + ln + ')</div>';
-  return false;
-};
-try {
-  if (window.__DATA__) {
-    DATA = window.__DATA__;
-    if (DATA.ok) { render(); }
-    else if (DATA.loading) { $("#wrap").innerHTML = '<div class="loading">正在计算…</div>'; pollReady(); }
-    else { fail(DATA.error || "未知错误"); }
-  } else {
-    pollReady();
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape'){
+    $('#drawer').classList.remove('show');
   }
-} catch (e) { fail("渲染错误：" + e.message); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r' && e.shiftKey){
+    e.preventDefault(); reload('');
+  }
+});
+
+window.addEventListener('error', e => {
+  if (e && e.message) console.error(e.message);
+});
+window.addEventListener('unhandledrejection', e => {
+  console.error(e.reason);
+});
+
+/*__DATA__*/
+bindScreenOnce();
+boot();
 </script>
 </body>
 </html>

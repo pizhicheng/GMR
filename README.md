@@ -26,30 +26,32 @@ gmr-tool/
 ```bash
 python3 -m pip install openpyxl
 python3 -m gmr_core.cli serve --data ../WK2647-GMR        # 打开界面
+python3 main.py                                            # 同 .app 的运行方式（数据在 ~/Documents/GMR）
 python3 -m gmr_core.cli run   --data ../WK2647-GMR --out out   # 命令行导出
 python3 -m unittest discover -s tests                     # 跑测试
 ```
 
 ## 打包
 
-| 平台 | 命令 | 产物 |
-|---|---|---|
-| macOS | `bash build/build_mac.sh` | `release/GMR-mac-<arch>.zip` |
-| Windows | 双击 `build\build_windows.bat` | `release\GMR-windows.zip` |
+| 平台 | 命令 | 产物 | 用户怎么用 |
+|---|---|---|---|
+| macOS | `bash build/build_mac.sh` | `GMR-mac-<arch>.zip`（内含 `GMR.app`） | 双击 .app |
+| Windows | 双击 `build\build_windows.bat` | `GMR-windows.zip`（内含 `GMR.exe`） | 双击 .exe |
 
-> PyInstaller 不支持交叉编译：Windows 包必须在 Windows 机器上打，或推 tag 让
+> PyInstaller 不支持交叉编译：Windows 包需在 Windows 上打，或推 tag 让
 > `.github/workflows/build.yml` 自动构建两个平台。
 
-## 分发包结构
+## 用户流程（v1.1 起不需要手动整理文件）
 
 ```
-GMR-mac-arm64/
-├── GMR                    可执行文件
-├── _internal/             运行时依赖
-├── data/                  把 5 个 Excel 放这里
-├── 启动 GMR.command       双击运行（macOS）
-└── 使用说明.txt
+下载 → 双击 → 浏览器自动打开 → 把 5 个 Excel 拖进页面 → 出结果
 ```
+
+- 文件类型自动识别（GMR / FCST / 833 / 未交货 / 物料盘算）
+- 同类型文件自动替换，换周只需再拖一次
+- 数据保存在 `~/Documents/GMR/data`（mac）或 `我的文档\GMR\data`（win）
+
+界面：`docs/screenshot-empty.png`（导入页）、`docs/screenshot.png`（数据页）
 
 ## 口径（2026-12-01 客户确认）
 

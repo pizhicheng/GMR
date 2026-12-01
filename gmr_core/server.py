@@ -33,6 +33,30 @@ else:
     WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 
 
+KIND_LABEL = {
+    "gmr": "GMR 表", "fcst": "客户预测", "orders": "833 订单表",
+    "undelivered": "未交货订单", "stock": "物料盘算",
+}
+
+
+def detect_kind(name: str):
+    """按文件名识别类型；识别不出返回 None（由前端提示）。"""
+    n = os.path.basename(name).lower()
+    if n.startswith("~$"):
+        return None
+    if "fcst" in n:
+        return "fcst"
+    if "833" in n and ("订单" in n or "order" in n):
+        return "orders"
+    if "未交货" in n or "undeliver" in n:
+        return "undelivered"
+    if "物料盘算" in n or "盘算" in n:
+        return "stock"
+    if "gmr" in n:
+        return "gmr"
+    return None
+
+
 def _find(data: str, *patterns: str):
     for p in patterns:
         hits = sorted(glob.glob(os.path.join(data, p)))
@@ -53,6 +77,7 @@ class AppState:
         self.result: GmrResult | None = None
         self.files = {}
         self.loading = True
+        self.missing = []
         self._lock = threading.Lock()
         threading.Thread(target=self._initial_load, args=(current_week,),
                          daemon=True).start()
@@ -78,8 +103,11 @@ class AppState:
                                       ("833 订单表", o833), ("未交货订单", undel),
                                       ("物料盘算", stock)) if not v]
             if missing:
-                self.error = "缺少输入文件：" + "、".join(missing)
+                self.missing = missing
+                self.error = None
+                self.result = None
                 return
+            self.missing = []
             self.files = {"gmr": gmr, "fcst": fcst, "orders": o833,
                           "undelivered": undel, "stock": stock}
             self.template = self.template or gmr
@@ -109,6 +137,9 @@ class AppState:
     def payload(self) -> dict:
         if self.loading:
             return {"ok": False, "loading": True, "error": None}
+        if getattr(self, "missing", None) and not self.result:
+            return {"ok": True, "empty": True, "missing": self.missing,
+                    "files": self.current_files(), "labels": KIND_LABEL}
         if self.error or not self.result:
             return {"ok": False, "error": self.error or "未知错误"}
         r = self.result
@@ -155,9 +186,38 @@ class AppState:
             "files": {k: os.path.basename(v) for k, v in self.files.items()},
         }
 
+    def current_files(self):
+        out = []
+        if os.path.isdir(self.data_dir):
+            for f in sorted(os.listdir(self.data_dir)):
+                if f.startswith("~$") or not f.lower().endswith((".xlsx", ".xlsm")):
+                    continue
+                out.append({"name": f, "kind": detect_kind(f),
+                            "label": KIND_LABEL.get(detect_kind(f), "未识别")})
+        return out
+
+    def save_upload(self, name: str, blob: bytes) -> str:
+        """保存上传文件；同类型旧文件自动替换（自留版除外）。"""
+        kind = detect_kind(name)
+        os.makedirs(self.data_dir, exist_ok=True)
+        if kind:
+            for f in self.current_files():
+                if f["kind"] == kind and "自留版" not in f["name"]:
+                    try:
+                        os.remove(os.path.join(self.data_dir, f["name"]))
+                    except OSError:
+                        pass
+        safe = os.path.basename(name)
+        with open(os.path.join(self.data_dir, safe), "wb") as fh:
+            fh.write(blob)
+        return kind or ""
+
+    def add_manual_placeholders(self):
+        pass
+
     def export(self) -> bytes:
         if not self.result:
-            raise RuntimeError(self.error or "尚未计算")
+            raise RuntimeError("还没有数据，请先在页面上导入 Excel")
         tmpdir = tempfile.mkdtemp(prefix="gmr_export_")
         name = f"GMR_{self.result.current_week.gmr()}.xlsx"
         out = os.path.join(tmpdir, name)
@@ -187,6 +247,28 @@ def _make_handler(state: AppState):
 
         def _json(self, obj, code=200):
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            if u.path == "/api/upload":
+                try:
+                    qs = parse_qs(u.query)
+                    name = qs.get("name", [""])[0]
+                    length = int(self.headers.get("Content-Length") or 0)
+                    blob = self.rfile.read(length) if length else b""
+                    if not name or not blob:
+                        return self._json({"ok": False, "error": "空文件"}, 400)
+                    kind = state.save_upload(name, blob)
+                    return self._json({"ok": True, "kind": kind,
+                                       "label": KIND_LABEL.get(kind, "未识别"),
+                                       "files": state.current_files()})
+                except Exception as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 500)
+            if u.path == "/api/quit":
+                self._json({"ok": True})
+                threading.Timer(0.4, lambda: os._exit(0)).start()
+                return
+            return self._send(404, b"not found", "text/plain")
 
         def do_GET(self):
             path = urlparse(self.path).path

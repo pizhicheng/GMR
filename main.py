@@ -5,9 +5,11 @@ import sys
 
 
 def _base_dir() -> str:
-    """可执行文件所在目录（打包后）或项目目录（源码运行）。"""
+    """数据根目录：打包后放用户文档目录（.app 内不可写，且升级会丢）。"""
     if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
+        root = os.path.join(os.path.expanduser("~"), "Documents", "GMR")
+        os.makedirs(root, exist_ok=True)
+        return root
     return os.path.dirname(os.path.abspath(__file__))
 
 

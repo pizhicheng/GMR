@@ -176,6 +176,13 @@ async function waitReady(){
   throw new Error("计算超时，请检查文件是否正确");
 }
 
+async function pollReady(){
+  try {
+    DATA = await waitReady();
+    DATA.ok ? render() : fail(DATA.error || "未知错误");
+  } catch (e) { fail(e.message); }
+}
+
 async function reload(week){
   $("#wrap").innerHTML = '<div class="loading">正在计算…</div>';
   try {
@@ -379,9 +386,11 @@ window.onerror = function(m, src, ln, col){
 try {
   if (window.__DATA__) {
     DATA = window.__DATA__;
-    if (DATA.ok) { render(); } else { fail(DATA.error || "未知错误"); }
+    if (DATA.ok) { render(); }
+    else if (DATA.loading) { $("#wrap").innerHTML = '<div class="loading">正在计算…</div>'; pollReady(); }
+    else { fail(DATA.error || "未知错误"); }
   } else {
-    reload("");
+    pollReady();
   }
 } catch (e) { fail("渲染错误：" + e.message); }
 </script>

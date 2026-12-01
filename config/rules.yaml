@@ -1,0 +1,189 @@
+# GMR 供需管理工具 —— 口径配置
+# 所有数字与规则均来自 2026-12-01 客户书面确认，改动此文件等于改业务口径。
+version: 1
+confirmed_at: 2026-12-01
+
+# ---------------------------------------------------------------------------
+# 1. 数据来源与时间偏移
+#    Order ← 833 订单表（提前一周）；Intake ← FCST（不偏移）；Supply ← 未交货订单（不偏移）
+# ---------------------------------------------------------------------------
+sources:
+  order:
+    file: "833订单管理表"
+    date_field: "要求入库交期"      # = 出货时间
+    qty_field: "数量"
+    offset_weeks: -1               # 整体提前一周（833 第 N 周 → GMR 第 N-1 周）
+  intake:
+    file: "WK* FCST *.xlsm"
+    key_figure: "Vendor Intake Plan - Unconstr - Snapshot"   # 已排除已下单部分
+    offset_weeks: 0
+  supply:
+    file: "金鼎胜未交货订单*"
+    date_field: "到货时间"
+    qty_field: "出货数量"
+    offset_weeks: 0                # 不移动时间，允许人工挪周
+  stock:
+    file: "每周物料盘算填写*"
+    qty_field: "金鼎胜库存数量"
+  open_po:
+    formula: "sum(supply over window)"
+
+# ---------------------------------------------------------------------------
+# 2. 缺口公式与窗口
+#    客户原话：Open PO 取 supply 栏一整年的总和；
+#              Total/Shortage = (stock + Open PO) - (intake + order) 一整年数量
+#    窗口终点 = 预测表末尾周（随每周 FCST 滚动），不是固定 52 周
+# ---------------------------------------------------------------------------
+formulas:
+  shortage: "stock + cumsum(supply) - cumsum(order) - cumsum(intake)"
+  fo_shortage: "stock - sum(order from current week onward)"   # 无窗口（即时差值）
+  open_po: "sum(supply from current week to forecast_end)"     # 有窗口
+  total_shortage: "(stock + open_po) - sum(order + intake from current week to forecast_end)"
+
+window:
+  mode: rolling                  # 按"当前周"滚动，不按日历固定
+  end: forecast_last_week        # 到预测表末尾周
+  include_past_weeks: true       # 历史周照常记录，后续人工删减 order
+
+# ---------------------------------------------------------------------------
+# 3. 用量换算（业务确认：pcs 为 1 套）
+#    需求(件) = Σ (该 12NC 数量 × 该 12NC 的单位换算率)
+#    换算率按 12NC 取（来自 FCST 的 Base UOM to PCE Conversion），不按物料取
+# ---------------------------------------------------------------------------
+usage:
+  source: "fcst.Base UOM to PCE Conversion"
+  by: 12nc                       # 关键：按 12NC，不按物料
+  fallback: 1
+
+# ---------------------------------------------------------------------------
+# 4. 物料主键
+#    OB-40962400-06 与 YYDF-000000-000A17 各出现两次（国内版 / 越南版），
+#    因此主键必须是 P/N + PH-12NC，不能只用 P/N
+# ---------------------------------------------------------------------------
+material_key: ["pn", "ph_12nc"]
+pn_alias: first                  # 一格多编码时取第一个为主编码，其余记别名
+
+# ---------------------------------------------------------------------------
+# 5. 人工输入组（越南版）
+#    整组 stock/order/intake/supply 全部人工维护，导入时不覆盖、不自动计算
+# ---------------------------------------------------------------------------
+manual_groups:
+  - match: {pn: "OB-40962400-06", ph_12nc: "442296444861"}
+    note: "IP20美规20WUL+CUL，越南工厂生产，数据来自越南管理层"
+  - match: {pn: "YYDF-000000-000A17", desc_contains: "Vietnam"}
+    note: "ZOYO 控制器越南版"
+  # 判定规则：同一整机 12NC 上挂的物料同走国内或同走越南
+vietnam_production_12nc:
+  - "929004610401"
+  - "929004610801"
+  - "929004610601"
+
+# ---------------------------------------------------------------------------
+# 6. 电源规格归类（14 组，已用 44 个 12NC 校验，42 个吻合）
+#    优先级：12NC 映射表 > 型号+地区规则 > 异常清单（人工确认）
+# ---------------------------------------------------------------------------
+classification:
+  primary: "12nc_map"            # 12NC → 电源规格 映射优先
+  fallback: "manual"             # 未命中一律进异常清单，人工确认（不做自动兜底）
+  label_normalize: "region_percent"   # 脏列头 W272027 -> W27 2027
+  rules:
+    - spec: "IP20欧规20WCE"
+      model: ["indoor"]
+      region: ["EU"]
+      n_12nc: 5
+    - spec: "IP20英规20W UKCA"
+      model: ["indoor"]
+      region: ["UK", "SG"]
+      n_12nc: 2
+    - spec: "IP44欧规30W CE"
+      model: ["outdoor", "neon"]
+      region: ["EU", "TR"]        # TR 归欧规（客户确认）
+      n_12nc: 6
+    - spec: "IP44英规30W UKCA"
+      model: ["outdoor", "neon"]
+      region: ["UK", "SG"]
+      n_12nc: 4
+    - spec: "IP44澳规30W SAA"
+      model: ["outdoor", "neon"]
+      region: ["ANZ"]
+      n_12nc: 2
+    - spec: "IP44瑞士接头30W 瑞士认证"
+      model: ["outdoor", "neon"]
+      region: ["CH"]
+      n_12nc: 6
+    - spec: "IP44美规30W UL+CUL"
+      model: ["outdoor", "neon"]
+      region: ["NAM"]
+      n_12nc: 1
+    - spec: "IP20欧规60W CE"
+      model: ["indoor Pro"]
+      region: ["EU"]
+      n_12nc: 3
+    - spec: "IP20英规60W UKCA"
+      model: ["indoor Pro"]
+      region: ["UK", "SG"]
+      n_12nc: 3
+    - spec: "IP20澳规60W SAA"
+      model: ["indoor Pro"]
+      region: ["ANZ"]
+      n_12nc: 2
+    - spec: "IP20韩国60W"
+      model: ["indoor Pro"]
+      region: ["KR"]
+      n_12nc: 3
+    - spec: "IP20美规20WUL+CUL"          # 国内（日本规格）
+      model: ["indoor"]
+      region: ["JP", "TW"]
+      n_12nc: 1
+      production: domestic
+    - spec: "IP20美规20WUL+CUL-越南"     # 越南工厂
+      model: ["indoor"]
+      region: ["NAM"]
+      n_12nc: 3
+      production: vietnam
+    - spec: "IP20 20W CN电源 不配电源"   # 不产生电源需求
+      model: ["indoor"]
+      region: ["CN"]
+      n_12nc: 3
+      skip: true          # 归类后跳过，不计需求
+
+# 配件（不进电源 14 组，独立配件栏）
+accessories:
+  regions:
+    - "EU+ANZ"            # 客户确认：属于配件栏
+  groups: 11              # THK 连接器 3 + 五米延长线 + 卡扣 + 螺丝 + ZOYO 3 + liteon 2
+
+# ---------------------------------------------------------------------------
+# 7. 文本归一
+# ---------------------------------------------------------------------------
+normalize:
+  model_case_insensitive: true    # Indoor / indoor 同一产品（客户确认）
+  model_trim_space: true
+  merge_across_families: false    # 不同品类绝不合并（客户确认）
+  order_status_enum: false        # 订单状态不枚举，保持原样（客户确认）
+  ignore_columns:                  # 833 表右侧按天的明细列，完全不使用
+    - "入库数"
+    - "交货数"
+    - "欠交"
+
+# ---------------------------------------------------------------------------
+# 8. 输出
+# ---------------------------------------------------------------------------
+output:
+  gmr_export: true                # 客户确认：软件需要导出 GMR 表
+  template: "templates/GMR_WKXXXX.xlsx"
+  fidelity: exact                 # 与现有 WK47 GMR 一致（26 组 × 周列 + 四个汇总数）
+  other_exports: false            # 物料盘算表 / FAP3 由业务自己维护
+
+# ---------------------------------------------------------------------------
+# 9. 已知失败点（导入时必须显式报出，不得静默跳过）
+# ---------------------------------------------------------------------------
+guard:
+  - "P/N 相同但 PH-12NC 不同 → 视为两个物料，不可合并"
+  - "一格多编码 → 取第一个为主编码，其余记别名"
+  - "12NC 数字/字符串混存 → 统一为纯数字字符串"
+  - "W272027 脏列头 → 解析为 W27 2027"
+  - "Exif 锁文件 ~$*.xlsx → 跳过"
+  - "0 字节文件 → 提示文件为空"
+  - "#VALUE! / 处理中 → 进告警清单"
+  - "型号大小写/空格差异 → 归一；跨品类不合并"

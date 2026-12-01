@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GMR 供需管理</title>
+<style>
+:root{
+  --navy:#0f2740; --navy2:#173a5c; --line:#d8e0e8; --bg:#f2f5f8;
+  --fg:#1b2733; --muted:#68788a; --red:#c0392b; --green:#1f8a5b;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;height:100%;}
+body{
+  background:var(--bg); color:var(--fg); font:13px/1.5 -apple-system,"PingFang SC",
+  "Microsoft YaHei","Hiragino Sans GB",sans-serif;
+  display:flex; flex-direction:column; height:100vh; overflow:hidden;
+}
+/* ---------- 顶栏 ---------- */
+header{
+  background:var(--navy); color:#fff; padding:12px 20px;
+  display:flex; align-items:center; gap:16px; flex-wrap:wrap;
+  box-shadow:0 2px 8px rgba(15,39,64,.18); z-index:30;
+}
+header h1{font-size:16px; margin:0; font-weight:600; letter-spacing:.5px;}
+header .kpi{display:flex; gap:18px; margin-left:8px;}
+header .kpi div{font-size:11px; color:#a9c2d8;}
+header .kpi b{display:block; font-size:15px; color:#fff; font-weight:600;}
+header .spacer{flex:1;}
+button, select{
+  font:inherit; border-radius:6px; border:1px solid rgba(255,255,255,.25);
+  background:rgba(255,255,255,.10); color:#fff; padding:6px 12px; cursor:pointer;
+  transition:.15s;
+}
+button:hover, select:hover{background:rgba(255,255,255,.22);}
+button.primary{background:#2f88c9; border-color:#2f88c9;}
+button.primary:hover{background:#3d9bdd;}
+select option{color:#1b2733;}
+
+/* ---------- 概览条 ---------- */
+.summary{
+  display:flex; gap:12px; padding:10px 20px; overflow-x:auto;
+  background:#fff; border-bottom:1px solid var(--line); flex:0 0 auto;
+}
+.card{
+  min-width:150px; padding:8px 12px; border:1px solid var(--line);
+  border-radius:8px; background:#fbfdff;
+}
+.card .t{font-size:11px; color:var(--muted); margin-bottom:2px;}
+.card .v{font-size:16px; font-weight:600;}
+.card .v.neg{color:var(--red);}
+.card .s{font-size:10px; color:var(--muted); margin-top:2px;}
+
+/* ---------- 表格区 ---------- */
+.wrap{flex:1; overflow:auto; padding:0 0 40px; position:relative;}
+table{border-collapse:separate; border-spacing:0; font-size:12px; white-space:nowrap;}
+thead th{
+  position:sticky; top:0; z-index:20; background:#e8eef5; color:#26384a;
+  font-weight:600; padding:6px 8px; border-bottom:1px solid var(--line);
+  border-right:1px solid var(--line); text-align:center;
+}
+thead th.l{position:sticky; left:0; z-index:25; text-align:left;}
+thead th.l2{position:sticky; left:webkit; z-index:25;}
+tbody td{
+  padding:4px 8px; border-bottom:1px solid #edf1f5; border-right:1px solid #f0f3f6;
+  text-align:right; font-variant-numeric:tabular-nums;
+}
+tbody td.l{position:sticky; left:0; background:#fff; text-align:left; z-index:10;}
+tbody tr:hover td{background:#f7fbff;}
+tbody tr:hover td.l{background:#eef6fd;}
+tbody tr.manual td.l{background:#fff8e6;}
+tbody tr.group td{font-weight:600;}
+tbody tr.detail td{font-size:11px; color:#40566b; background:#fafcfe;}
+tbody tr.detail td.l{padding-left:26px; font-weight:500;}
+.tag{
+  display:inline-block; padding:0 5px; border-radius:3px; font-size:10px;
+  margin-left:6px; vertical-align:middle;
+}
+.tag.manual{background:#f7d774; color:#6b4d00;}
+.tag.risk{background:#f5c6c0; color:#7d1d12;}
+.pn{font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px;}
+.desc{color:#41566b; max-width:230px; overflow:hidden; text-overflow:ellipsis; display:block;}
+.num0{color:#c8d2dc;}
+
+/* ---------- 告警 ---------- */
+.alerts{
+  position:fixed; right:16px; bottom:16px; width:420px; max-height:46vh;
+  background:#fff; border:1px solid var(--line); border-radius:10px;
+  box-shadow:0 8px 28px rgba(15,39,64,.18); display:flex; flex-direction:column;
+  z-index:40; font-size:12px;
+}
+.alerts header{background:#fff; color:var(--fg); box-shadow:none; padding:10px 12px;
+  border-bottom:1px solid var(--line); cursor:pointer;}
+.alerts header h2{font-size:13px; margin:0; font-weight:600; display:flex;
+  align-items:center; gap:8px;}
+.alerts .body{overflow:auto; padding:6px 12px 12px;}
+.alerts .item{padding:4px 0; border-bottom:1px dashed #eef2f6; color:#55677a;}
+.alerts.collapsed .body{display:none;}
+.loading{padding:60px; text-align:center; color:var(--muted);}
+.err{padding:40px; color:var(--red); font-size:14px;}
+.badge{background:#e6eef6; color:#31536f; border-radius:10px; padding:0 7px; font-size:11px;}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>GMR 供需管理</h1>
+  <div class="kpi">
+    <div>当前周<b id="k-cur">-</b></div>
+    <div>预测末周<b id="k-end">-</b></div>
+    <div>物料组<b id="k-mats">-</b></div>
+    <div>合计缺口<b id="k-gap">-</b></div>
+  </div>
+  <div class="spacer"></div>
+  <select id="weekSel" title="切换当前周"></select>
+  <button id="btnReload">重新计算</button>
+  <button id="btnExport" class="primary">导出 GMR 表</button>
+</header>
+
+<div class="summary" id="summary"></div>
+
+<div class="wrap" id="wrap">
+  <div class="loading">正在计算…</div>
+</div>
+
+<div class="alerts collapsed" id="alerts">
+  <header id="alertsHead"><h2>数据告警 <span class="badge" id="alertCount">0</span></h2></header>
+  <div class="body" id="alertBody"></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let DATA = null;
+
+const fmt = v => (v === null || v === undefined || v === 0) ? "" :
+  (Math.abs(v) >= 1000 ? (v/1000).toFixed(1) + "k" : String(Math.round(v)));
+
+function color(v){
+  if (!v) return "";
+  const a = Math.min(Math.abs(v) / 8000, 1);
+  return v < 0
+    ? `background:rgba(192,57,43,${0.09 + 0.55*a});`
+    : `background:rgba(31,138,91,${0.07 + 0.38*a});`;
+}
+
+async function load(week, tries){
+  tries = tries || 0;
+  if (!tries) $("#wrap").innerHTML = '<div class="loading">正在计算…</div>';
+  const url = (week ? "/api/reload?week=" + encodeURIComponent(week) : "/api/data");
+  const r = await fetch(url);
+  DATA = await r.json();
+  if (DATA.loading) {
+    if (tries < 90) { setTimeout(() => load(week, tries + 1), 800); }
+    else { $("#wrap").innerHTML = '<div class="err">计算超时，请检查数据文件</div>'; }
+    return;
+  }
+  if (!DATA.ok) {
+    $("#wrap").innerHTML = '<div class="err">加载失败：' + (DATA.error || "未知错误") + '</div>';
+    return;
+  }
+  render();
+}
+
+function render(){
+  const d = DATA;
+  $("#k-cur").textContent = d.current_week;
+  $("#k-end").textContent = d.forecast_end;
+  $("#k-mats").textContent = d.materials.length;
+
+  const gap = d.materials.reduce((s,m)=> s + Math.min(m.total, 0), 0);
+  $("#k-gap").textContent = fmt(gap) || "0";
+
+  // 周选择器
+  const sel = $("#weekSel");
+  if (!sel.options.length){
+    sel.innerHTML = d.headers.map(h =>
+      `<option value="${h.iso}">${h.gmr} (${h.iso})</option>`).join("");
+  }
+  sel.value = d.current_week;
+
+  // 概览卡片
+  const risks = d.materials.filter(m => m.total < 0);
+  const cards = [
+    {t:"风险物料", v: risks.length + " 组", s:"Total shortage < 0"},
+    {t:"最大缺口", v: fmt(Math.min(...d.materials.map(m=>m.total))) || "0",
+     s: risks[0] ? (risks[0].pn + " " + (risks[0].spec||"").slice(0,14)) : "-", neg:true},
+    {t:"人工维护组", v: d.materials.filter(m=>m.manual).length + " 组", s:"越南工厂数据，不由系统计算"},
+    {t:"数据告警", v: String((d.alerts.warn||[]).length + (d.alerts.block||[]).length), s:"见右下角"},
+  ];
+  $("#summary").innerHTML = cards.map(c =>
+    `<div class="card"><div class="t">${c.t}</div>
+     <div class="v ${c.neg?'neg':''}">${c.v}</div>
+     <div class="s">${c.s||""}</div></div>`).join("");
+
+  // 主表
+  const cols = ["pn","spec","mfr"];
+  let h = `<table><thead><tr>
+    <th class="l" style="min-width:150px">P/N</th>
+    <th class="l" style="min-width:210px">规格描述</th>
+    <th style="min-width:80px">供应商</th>
+    <th>用量</th><th>L/T</th><th>Stock</th><th>Open PO</th><th>Total</th>
+    ${d.headers.map(x=>`<th title="${x.iso}">${x.week}</th>`).join("")}
+  </tr></thead><tbody>`;
+
+  d.materials.forEach((m, i) => {
+    const riskTag = m.total < 0 ? '<span class="tag risk">缺</span>' : "";
+    const manTag = m.manual ? '<span class="tag manual">人工</span>' : "";
+    h += `<tr class="group" data-i="${i}">
+      <td class="l"><span class="pn">${m.pn}</span>${riskTag}${manTag}</td>
+      <td class="l"><span class="desc" title="${m.spec||''}">${m.spec||''}</span></td>
+      <td style="text-align:left">${m.mfr||''}</td>
+      <td>${m.usage||''}</td><td>${m.lt||''}</td>
+      <td>${fmt(m.stock)}</td>
+      <td>${fmt(m.openpo)}</td>
+      <td style="${color(m.total)}font-weight:600">${fmt(m.total)}</td>
+      ${m.shortage.map(v=>`<td style="${color(v)}">${fmt(v)}</td>`).join("")}
+    </tr>`;
+    // 四行明细（默认隐藏，点击展开）
+    const rows = [["Order 实单", m.order], ["Intake 预测", m.intake],
+                  ["Supply 来料", m.supply], ["Shortage 缺口", m.shortage]];
+    rows.forEach(([label, arr], k) => {
+      h += `<tr class="detail" data-parent="${i}" style="display:none">
+        <td class="l">${label}</td><td class="l"></td><td></td>
+        <td></td><td></td><td></td><td></td><td></td>
+        ${arr.map(v=>`<td style="${k===3?color(v):''}">${fmt(v)}</td>`).join("")}
+      </tr>`;
+    });
+  });
+  h += "</tbody></table>";
+  $("#wrap").innerHTML = h;
+
+  // 行展开
+  document.querySelectorAll("tr.group").forEach(tr => {
+    tr.addEventListener("click", () => {
+      const i = tr.dataset.i;
+      const rows = document.querySelectorAll(`tr.detail[data-parent="${i}"]`);
+      const open = rows[0] && rows[0].style.display !== "none";
+      rows.forEach(r => r.style.display = open ? "none" : "");
+    });
+  });
+
+  // 告警
+  const list = [];
+  ["block","warn","info"].forEach(lv => (d.alerts[lv]||[]).forEach(t => list.push({lv,t})));
+  $("#alertCount").textContent = list.length;
+  $("#alertBody").innerHTML = list.length
+    ? list.map(x => `<div class="item">· ${x.t}</div>`).join("")
+    : '<div class="item">无告警</div>';
+}
+
+$("#btnReload").onclick = () => load($("#weekSel").value || "");
+$("#weekSel").onchange = e => load(e.target.value);
+$("#btnExport").onclick = async () => {
+  const btn = $("#btnExport");
+  btn.disabled = true; btn.textContent = "生成中…";
+  try {
+    const r = await fetch("/api/export");
+    if (!r.ok) throw new Error(await r.text());
+    const blob = await r.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `GMR_${DATA.current_week}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) {
+    alert("导出失败：" + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "导出 GMR 表";
+  }
+};
+$("#alertsHead").onclick = () => $("#alerts").classList.toggle("collapsed");
+
+/*__DATA__*/
+window.onerror = function(m, src, ln, col, err){
+  var w = document.getElementById("wrap");
+  if (w) w.innerHTML = '<div class="err">JS 错误: ' + m + '<br>line ' + ln + ':' + col + '</div>';
+  return false;
+};
+try {
+  if (window.__DATA__) {
+    DATA = window.__DATA__;
+    if (DATA.ok) { render(); }
+    else { $("#wrap").innerHTML = '<div class="err">' + (DATA.error || "未知错误") + '</div>'; }
+  } else if (window.__DATA_ERROR__) {
+    $("#wrap").innerHTML = '<div class="err">' + window.__DATA_ERROR__ + '</div>';
+  } else {
+    load("");
+  }
+} catch (e) {
+  $("#wrap").innerHTML = '<div class="err">渲染错误: ' + e.message +
+    '<pre style="white-space:pre-wrap;font-size:11px">' + (e.stack || '') + '</pre></div>';
+}
+</script>
+</body>
+</html>

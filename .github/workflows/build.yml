@@ -1,0 +1,31 @@
+name: build
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            script: bash build/build_mac.sh
+            artifact: release/GMR-mac-*.zip
+          - os: windows-latest
+            script: build\\build_windows.bat
+            artifact: release/GMR-windows.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - name: Build
+        shell: bash
+        run: ${{ matrix.script }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GMR-${{ matrix.os }}
+          path: ${{ matrix.artifact }}

@@ -168,7 +168,8 @@ class TestResolveDataDir(unittest.TestCase):
         # 选择结果要记住，下次不再问
         self.assertEqual(main._load_config()["data_dir"], os.path.abspath(target))
 
-    def test_cancel_falls_back_and_saves(self):
+    def test_cancel_falls_back_without_saving(self):
+        """取消选择 → 本次自动挑一个，但不记住，下次仍然会问。"""
         target = os.path.join(self.tmp, "auto")
         with mock.patch.object(main, "_ask_directory", return_value=""), \
              mock.patch.object(main, "_writable", return_value=True), \
@@ -177,7 +178,8 @@ class TestResolveDataDir(unittest.TestCase):
         self.assertEqual(d, target)
         self.assertIn("自动", src)
         self.assertTrue(notes)
-        self.assertEqual(main._load_config()["data_dir"], target)
+        self.assertFalse(main._load_config().get("data_dir"),
+                         "取消时不应写入 config，否则以后再也不会问")
 
     def test_chosen_unwritable_falls_back(self):
         target = os.path.join(self.tmp, "auto2")
@@ -199,6 +201,38 @@ class TestResolveDataDir(unittest.TestCase):
             d, _, _ = main._resolve_data_dir({})
         self.assertTrue(ask.called)
         self.assertEqual(d, target)
+
+
+class TestAskDirectory(unittest.TestCase):
+    """弹窗顺序：Win32 原生 → tkinter → 控制台输入。"""
+
+    def test_native_dialog_used_first(self):
+        with mock.patch.object(main, "_ask_native", return_value=r"D:\GMR") as native, \
+             mock.patch.object(main, "_ask_tk", side_effect=AssertionError("不该用 tk")):
+            self.assertEqual(main._ask_directory("C:\\"), r"D:\GMR")
+        self.assertTrue(native.called)
+
+    def test_falls_back_to_tk_when_native_fails(self):
+        with mock.patch.object(main, "_ask_native", side_effect=OSError("no shell")), \
+             mock.patch.object(main, "_ask_tk", return_value=r"E:\data") as tk:
+            self.assertEqual(main._ask_directory("C:\\"), r"E:\data")
+        self.assertTrue(tk.called)
+
+    def test_falls_back_to_console(self):
+        with mock.patch.object(main, "_ask_native", side_effect=OSError("x")), \
+             mock.patch.object(main, "_ask_tk", side_effect=ImportError("no tk")), \
+             mock.patch("builtins.input", return_value='  "F:\\gmr"  '):
+            self.assertEqual(main._ask_directory("C:\\"), r"F:\gmr")
+
+    def test_all_unavailable_returns_empty(self):
+        with mock.patch.object(main, "_ask_native", side_effect=OSError("x")), \
+             mock.patch.object(main, "_ask_tk", side_effect=ImportError("no tk")), \
+             mock.patch("builtins.input", side_effect=EOFError()):
+            self.assertEqual(main._ask_directory("C:\\"), "")
+
+    def test_cancel_returns_empty_string(self):
+        with mock.patch.object(main, "_ask_native", return_value=""):
+            self.assertEqual(main._ask_directory("C:\\"), "")
 
 
 class TestConfig(unittest.TestCase):

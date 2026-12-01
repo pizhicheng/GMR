@@ -163,33 +163,121 @@ def _pick_data_dir():
 # ---------------------------------------------------------------------------
 # 让用户选目录
 # ---------------------------------------------------------------------------
-def _ask_directory(default: str) -> str:
-    """弹原生文件夹选择框；没有图形界面就退回控制台输入。
+def _ask_native(default: str) -> str:
+    """Win32 原生「选择文件夹」对话框（SHBrowseForFolder）。
 
-    返回用户选的路径；取消返回 ""。
+    比 tkinter 更可靠，也不依赖 tcl/tk。返回空串表示用户取消；抛异常表示用不了。
     """
-    default = default or os.path.expanduser("~")
+    import ctypes
+    from ctypes import wintypes
+
+    BFFM_INITIALIZED = 1
+    BFFM_SETSELECTIONW = 0x0400 + 102
+    BIF_RETURNONLYFSDIRS = 0x0001
+    BIF_EDITBOX = 0x0010
+    BIF_NEWDIALOGSTYLE = 0x0040
+    COINIT_APARTMENTTHREADED = 0x2
+    MAX_PATH = 260
+
+    class BROWSEINFOW(ctypes.Structure):
+        _fields_ = [("hwndOwner", wintypes.HWND),
+                    ("pidlRoot", ctypes.c_void_p),
+                    ("pszDisplayName", wintypes.LPWSTR),
+                    ("lpszTitle", wintypes.LPCWSTR),
+                    ("ulFlags", wintypes.UINT),
+                    ("lpfn", ctypes.c_void_p),
+                    ("lParam", wintypes.LPARAM),
+                    ("iImage", ctypes.c_int)]
+
+    shell32 = ctypes.windll.shell32
+    user32 = ctypes.windll.user32
+    ole32 = ctypes.windll.ole32
+
+    shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
+    shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
+    shell32.SHGetPathFromIDListW.restype = wintypes.BOOL
+    shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
+    user32.SendMessageW.restype = wintypes.LPARAM
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                    wintypes.WPARAM, wintypes.LPARAM]
+
+    init_path = default if default and os.path.isdir(default) else ""
+    init_buf = ctypes.c_wchar_p(init_path) if init_path else None
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, wintypes.HWND, wintypes.UINT,
+                        wintypes.LPARAM, wintypes.LPARAM)
+    def _callback(hwnd, msg, _lp, _data):
+        if msg == BFFM_INITIALIZED and init_buf is not None:
+            user32.SendMessageW(hwnd, BFFM_SETSELECTIONW, 1,
+                                ctypes.cast(init_buf, ctypes.c_void_p).value or 0)
+        return 0
+
+    browse = BROWSEINFOW()
+    display = ctypes.create_unicode_buffer(MAX_PATH)
+    browse.pszDisplayName = ctypes.cast(display, wintypes.LPWSTR)
+    browse.lpszTitle = "选择 GMR 数据保存目录（Excel 与计算结果都放这里）"
+    browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_EDITBOX | BIF_NEWDIALOGSTYLE
+    browse.lpfn = ctypes.cast(_callback, ctypes.c_void_p)
+
+    ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED)
     try:
-        import tkinter as tk
-        from tkinter import filedialog
-        root = tk.Tk()
+        pidl = shell32.SHBrowseForFolderW(ctypes.byref(browse))
+        if not pidl:
+            return ""                       # 用户点了取消
+        try:
+            buf = ctypes.create_unicode_buffer(MAX_PATH)
+            return buf.value if shell32.SHGetPathFromIDListW(pidl, buf) else ""
+        finally:
+            ole32.CoTaskMemFree(ctypes.c_void_p(pidl))
+    finally:
+        try:
+            ole32.CoUninitialize()
+        except Exception:
+            pass
+
+
+def _ask_tk(default: str) -> str:
+    """tkinter 版选择框（原生 API 不可用时用）。用不了就抛异常。"""
+    import tkinter as tk
+    from tkinter import filedialog
+    root = tk.Tk()
+    try:
         root.withdraw()
         try:
             root.attributes("-topmost", True)
         except Exception:
             pass
-        chosen = filedialog.askdirectory(
+        return (filedialog.askdirectory(
             title="选择 GMR 数据保存目录（Excel 与计算结果都放这里）",
             initialdir=default if os.path.isdir(default) else os.path.expanduser("~"),
-            mustexist=False)
-        root.destroy()
-        return (chosen or "").strip()
-    except Exception as exc:                      # 没有 tk / 无桌面环境
-        _log(f"directory dialog unavailable: {type(exc).__name__}: {exc}")
+            mustexist=False) or "").strip()
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            pass
+
+
+def _ask_directory(default: str) -> str:
+    """弹出选择框；返回路径，取消返回 ""。
+
+    顺序：Win32 原生 → tkinter → 控制台输入。
+    """
+    print("")
+    print("=" * 60)
+    print("请选择 GMR 数据保存目录（存放 Excel 与计算结果）")
+    print("在弹出的窗口里选一个能写的文件夹；没有弹窗就在这里输入路径")
+    print("=" * 60)
+
+    for label, fn in (("native", _ask_native), ("tkinter", _ask_tk)):
+        try:
+            return fn(default)
+        except Exception as exc:
+            _log(f"{label} dialog unavailable: {type(exc).__name__}: {exc}")
 
     try:
         print("")
-        print("请选择 GMR 数据保存目录；直接回车则使用：" + default)
+        print("请输入数据目录（直接回车则使用默认：" + str(default) + "）")
         print("（可以把文件夹拖进这个窗口，或直接粘贴路径）")
         raw = input("> ").strip().strip('"').strip("'")
         return raw
@@ -241,14 +329,14 @@ def _resolve_data_dir(args):
             return path, "刚刚选择的目录", []
         notes = [f"选择的目录不可写：{path}，已自动换一个"]
     else:
-        notes = ["未选择目录，已自动挑一个可写位置（下次启动仍会询问；"
-                 "可用『选择数据目录.bat』重新指定）"]
+        # 用户取消（或弹窗没能显示）：自动挑一个，但**不记住**，
+        # 下次启动仍然会问。这样不会出现"它从来都不问我要目录"的情况。
+        notes = ["未选择目录，本次先用自动挑选的位置；下次启动仍会询问。"
+                 "想固定下来可双击『选择数据目录.bat』。"]
 
     data, auto_notes = _pick_data_dir()
     notes.extend(auto_notes)
-    if _writable(data):
-        _save_config({"data_dir": data})
-    return data, "自动选择", notes
+    return data, "自动选择（未记住）", notes
 
 
 # ---------------------------------------------------------------------------

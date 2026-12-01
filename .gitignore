@@ -10,6 +10,7 @@ dist/
 build/gmr/
 release/
 out/
+*.exe
 
 # 运行数据（含商业数据，不进仓库）
 data/
@@ -17,6 +18,19 @@ data/
 *.xlsm
 *.xls
 *.zip
+
+# 测试 / 演示 / 冒烟 / 打包验证产物
+tests/_tmp/
+tests/_tmp2/
+tests/_tmp*/
+demo-data/
+verify-data/
+payload*.json
+.tmp/
+archive/
+.build-deps/
+.exe-tmp*/
+exe-run.*.txt
 
 # 系统
 .DS_Store

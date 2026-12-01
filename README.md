@@ -3,55 +3,99 @@
 把 GMR 表 / 客户 FCST / 833 订单表 / 未交货订单 / 每周物料盘算 五份 Excel 读进来，
 自动算出 Order / Intake / Supply / Shortage，在界面上看缺口热力图，并导出与现有 GMR 表同格式的 Excel。
 
+> v1.1（本次优化）：交互改成"四步引导 + 诊断式报错"，鲁棒性重写（校验后替换、不可变快照、
+> 按内容定位列、全量问题清单）。审核报告与逐条改动见 **[docs/REVIEW.md](docs/REVIEW.md)**。
+
+## 快速开始
+
+```bash
+python -m pip install openpyxl
+
+# 1) 打开界面（数据目录为空也行，页面上会引导导入）
+python -m gmr_core.cli serve --data ../WK2647-GMR
+
+# 2) 没有数据想先看效果：生成一套虚构演示数据
+python -m gmr_core.cli demo  --out ../demo-data
+python -m gmr_core.cli serve --data ../demo-data
+
+# 3) 与现有 GMR 表逐格比对（验收"算得对"）
+python tools/compare_with_gmr.py --data ../WK2647-GMR
+```
+
+界面里的「没有数据？先看示例」和 `demo` 命令是同一套逻辑（`gmr_core/demo.py`），
+生成的全部是虚构数据，不含任何客户信息。
+
+## 用户流程
+
+```
+双击启动 → 浏览器自动打开 → 拖入 5 份 Excel → 看缺口 → 导出 GMR 表
+```
+
+页面分成三个明确的区域（顶栏页签，随时知道自己在哪）：
+
+| 页签 | 用途 |
+|---|---|
+| **缺口看板** | 计算后的 P/N × 周缺口矩阵、四行明细、筛选排序、导出 |
+| **数据与导入** | 导入/更换 5 份 Excel，看每份文件的状态、行数与问题 |
+| **原始数据** | 只读浏览导入进来的 5 类表（可搜索、分页），以及导入记录与人工调整记录 |
+
+- **当前周有明确标签**：顶栏「当前周」下拉，切换后 FO 缺 / Open PO / Total 会重算；
+  **右键点表格里任意一个周列**，可直接把该列设为当前周；
+- **四步引导**：导入 → 校验 → 看缺口 → 导出，缺哪份、卡在哪一步都写在页面上；
+- **按表头认数据**：插列、删列、换 sheet 名、改文件名都不影响；认不出会明确说哪一份不行；
+- **不静默丢数**：日期认不出、数量非数字、12NC 没有物料认领、订单落在窗口外，全部进问题清单
+  （带文件 / 工作表 / 行号 / 列名 / 修法），导出后可复制给同事；
+- **校验后替换**：新文件解析通过才替换旧文件，旧文件归档到 `archive/`，传错不会毁掉本周数据；
+- **修改要过两道门**：点「修改数据」进入修改模式 → 改完点「提交修改」→ 弹窗逐条核对并填写原因
+  → 才写入。系统原始数据永远不被覆盖，可切换「仅系统值 / 含人工调整」，也能逐条撤销；
+- **导出前检查**：先告诉你会写多少组、跳过几个人工组、有几个格与模板原值不同。
+
+### 人工调整（修改数据）
+
+1. 在「缺口看板」点 **修改数据**，展开的明细行里 Order / Intake / Supply 与 Stock 变成可输入；
+2. 改完底部出现 **N 处待提交**，点 **提交修改…**；
+3. 弹窗逐条列出「物料 / 行 / 周 / 原值 → 新值」，**必须填写原因**才能提交；
+4. 提交后缺口立即重算，改动标记为橙色，并写入 `数据目录/.gmr-overrides.json`；
+5. 撤销：**原始数据 → 导入 / 调整记录**，可逐条撤销或清空全部。
+
+> 设计取舍：人工值只做"叠加"，不动系统基线。所以任何时候都能切回系统值对照，
+> 也不会因为改错而污染原始数据。
+
 ## 目录
 
 ```
 gmr-tool/
-├── gmr_core/            内核（可独立命令行运行）
+├── gmr_core/
 │   ├── week.py          周编码（WK2647 / W47 2026 / 2026 年 53 周）
-│   ├── normalize.py     料号·型号·日期归一
-│   ├── ingest.py        5 类文件读取 + 告警
-│   ├── engine.py        计算引擎
-│   ├── export_gmr.py    导出（以现有 GMR 表为模板原位写回）
-│   ├── server.py        本地服务 + API
+│   ├── normalize.py     料号·型号·日期·数值归一（容忍脏值）
+│   ├── problems.py      问题模型（block/warn/info + 定位 + 修法）
+│   ├── ingest.py        5 类文件读取（表头驱动 + 行级诊断）
+│   ├── classify.py      12NC 覆盖检查 / 归类异常清单
+│   ├── engine.py        计算引擎（人工组整组跳过）
+│   ├── export_gmr.py    导出（sheet/列/行全部按内容定位）
+│   ├── store.py         数据目录清单（原子登记、去重、归档、认领）
+│   ├── rules.py         口径常量（可读 config/rules.yaml）
+│   ├── demo.py          虚构演示数据生成器
+│   ├── server.py        本地服务 + API（不可变快照）
 │   └── web/index.html   界面
 ├── config/rules.yaml    口径配置（客户确认的 12 条规则）
+├── tools/               make_demo_data.py（演示数据）/ compare_with_gmr.py（逐格比对）/ ui_smoke.mjs（前端冒烟）
 ├── build/               打包与启动脚本（mac / windows）
-├── release/             打包产物
-└── tests/               39 个测试（含真实数据回算）
+└── tests/               93 个测试（自建样本 + 真实样本；无真实样本时 11 个自动 skip）
 ```
 
-## 源码运行
+## 命令行
 
 ```bash
-python3 -m pip install openpyxl
-python3 -m gmr_core.cli serve --data ../WK2647-GMR        # 打开界面
-python3 main.py                                            # 同 .app 的运行方式（数据在 ~/Documents/GMR）
-python3 -m gmr_core.cli run   --data ../WK2647-GMR --out out   # 命令行导出
-python3 -m unittest discover -s tests                     # 跑测试
+python -m gmr_core.cli check --data ../WK2647-GMR              # 只校验，打印问题清单
+python -m gmr_core.cli run   --data ../WK2647-GMR --out out    # 算 + 导出，附 Top 风险
+python -m gmr_core.cli serve --data ../WK2647-GMR --port 8765  # 指定端口
+python -m gmr_core.cli demo  --out ../demo-data                # 生成演示数据
+python -m unittest discover -s tests                           # 跑测试
 ```
 
-## 打包
-
-| 平台 | 命令 | 产物 | 用户怎么用 |
-|---|---|---|---|
-| macOS | `bash build/build_mac.sh` | `GMR-mac-<arch>.zip`（内含 `GMR.app`） | 双击 .app |
-| Windows | 双击 `build\build_windows.bat` | `GMR-windows.zip`（内含 `GMR.exe`） | 双击 .exe |
-
-> PyInstaller 不支持交叉编译：Windows 包需在 Windows 上打，或推 tag 让
-> `.github/workflows/build.yml` 自动构建两个平台。
-
-## 用户流程（v1.1 起不需要手动整理文件）
-
-```
-下载 → 双击 → 浏览器自动打开 → 把 5 个 Excel 拖进页面 → 出结果
-```
-
-- 文件类型自动识别（GMR / FCST / 833 / 未交货 / 物料盘算）
-- 同类型文件自动替换，换周只需再拖一次
-- 数据保存在 `~/Documents/GMR/data`（mac）或 `我的文档\GMR\data`（win）
-
-界面：`docs/screenshot-empty.png`（导入页）、`docs/screenshot.png`（数据页）
+环境变量：`GMR_DATA_DIR`（数据目录）、`GMR_PORT`（端口）、`GMR_NO_BROWSER=1`（不自动开浏览器）、
+`GMR_RULES`（指定 rules.yaml）、`GMR_NODE`（前端冒烟测试用的 node 路径）。
 
 ## 表格格式的容错能力
 
@@ -60,10 +104,14 @@ python3 -m unittest discover -s tests                     # 跑测试
 | 维度 | 做法 | 效果 |
 |---|---|---|
 | 找 sheet | 关键字模糊匹配 | `订单总表-20260224` → `订单总表-20261201` 照读 |
-| 找列 | 表头文字 + 别名 | 插列、删列、调换顺序都不影响 |
+| 找列 | 表头文字 + 别名，精确优先，一列只归属一个字段 | 插列、删列、调换顺序都不影响；`PO` 不会误命中 `Customer PO` |
 | 找行标签列 | 按内容识别（Order/Intake/Supply/Shortage） | GMR 表该列表头是空的也能定位 |
 | 找周列 | 列头文字解析 | `WK2647` / `W47 2026` / `2026W47` / `W272027` 全认 |
-| 缺列 | 进 diag.missing + 界面红字 | 不静默跳过 |
+| 编号多行 | 按「有没有序号/SKU」识别订单行 | 833 一个订单占 3 行，后两行（入库数/交货数/欠交）静默跳过并汇总提示 |
+| 多版本文件 | 同类型取文件名周次最新的一份，`自留版/副本/备份` 跳过 | 目录里同时有 WK2633 自留版与 WK2647 时不会算错版本 |
+| 数值 | 千分位、全角、带单位、Excel 浮点 | `1,200` / `1200.5` / `1200pcs` / `#VALUE!` 各有明确处理 |
+| 脏值 | 进问题清单，带行列与修法 | 不静默跳过，也不整次失败 |
+| 缺列 | 进 `missing` + 界面红字 | 阻断时会说清楚要补哪一列 |
 
 改列名时只需在 `gmr_core/ingest.py` 顶部的别名字典里加一项。
 
@@ -78,5 +126,30 @@ python3 -m unittest discover -s tests                     # 跑测试
 | 缺口 | 库存 + 累计 Supply − 累计 Order − 累计 Intake |
 | 窗口 | 当前周 → FCST 末尾周（滚动） |
 | 用量 | 按 12NC 取 FCST `Base UOM to PCE`（延展包 1 / 带线连接器 4 / I·L 型 4 / 卡扣 10 / 螺丝 10） |
-| 人工组 | 越南版两组（`OB-40962400-06\|442296444861`、`YYDF-000000-000A17\|442296664301`）四个数人工维护，程序不覆盖 |
+| 人工组 | 越南版两组（`OB-40962400-06\|442296444861`、`YYDF-000000-000A17\|442296664301`）**整组**人工维护，程序不计算、不覆盖 |
 | 物料主键 | `P/N + PH-12NC`（P/N 有重复，不能只用 P/N） |
+| 未归类 12NC | 进「归类异常清单」，不计入需求、不静默丢弃 |
+
+## 打包
+
+| 平台 | 命令 | 产物 | 用户怎么用 |
+|---|---|---|---|
+| macOS | `bash build/build_mac.sh` | `GMR-mac-<arch>.zip`（内含 `GMR.app`） | 双击 .app |
+| Windows | 双击 `build\build_windows.bat` | `GMR-windows.zip`（内含 `GMR.exe`） | 双击 .exe |
+
+> PyInstaller 不支持交叉编译：Windows 包需在 Windows 上打，或推 tag 让
+> `.github/workflows/build.yml` 自动构建两个平台。
+> 用户数据在 `~/Documents/GMR/data`（mac）或 `我的文档\GMR\data`（win）。
+
+## 测试
+
+```bash
+python -m unittest discover -s tests
+```
+
+- `test_pipeline.py`（33）：归一 → 解析 → 计算 → 导出 → 清单，用 `tests/fixtures.py` 现场生成的小样本；
+- `test_server.py`（10）：真起 HTTP 服务，走导入/去重/坏文件不毁数据/导出/换周/删除；
+- `test_overrides.py`（9）：修改模式的校验/落盘/重算/留痕/撤销、原始数据分页搜索、重启后仍在；
+- `test_ui_smoke.py`（2）：用 Node + 极简 DOM 真跑前端脚本，含修改模式与原始数据页渲染；
+- `test_calc_real.py` / `test_real_headers.py`（11）：需要客户真实样本 `WK2647-GMR/`（不入库），
+  没样本时自动 skip。样本在位时**全部执行**，是"算得对"的验收基准。

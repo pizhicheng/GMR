@@ -15,17 +15,20 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import threading
 import time
 import traceback
+import urllib.request
 import webbrowser
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
+from . import appconfig, winui
 from .engine import ComputeError, GmrResult, compute
 from .export_gmr import ExportReport, export_gmr, pick_gmr_sheet
 from .ingest import (KIND_LABEL, KIND_ORDER, Diag, IngestError, load_fcst,
@@ -46,6 +49,16 @@ else:
 
 MAX_UPLOAD = 64 * 1024 * 1024          # 单文件 64MB，够用且防内存爆
 KINDS = list(KIND_ORDER)
+DEFAULT_PORT = 8765
+
+
+class _Server(ThreadingHTTPServer):
+    """禁用 SO_REUSEADDR：Windows 下它会让两个进程绑同一个端口都"成功"。
+
+    那样第二个实例看起来起来了，但请求随机落到其中一个，排查起来很痛苦。
+    """
+    allow_reuse_address = False
+    daemon_threads = True
 
 
 # ---------------------------------------------------------------------------
@@ -580,6 +593,28 @@ class AppState:
         n = self.overrides.clear()
         return n, self.reload()
 
+    # ---------------- 换数据目录（页面内操作，不用重启） ----------------
+    def switch_data_dir(self, path: str) -> Tuple[dict, Snapshot]:
+        raw = str(path or "").strip().strip('"').strip("'")
+        if not raw:
+            # 注意：os.path.abspath("") 会返回当前工作目录，必须先拦空串
+            raise ValueError("没有指定目录")
+        path = os.path.abspath(os.path.expanduser(raw))
+        if not appconfig.writable(path):
+            raise ValueError(f"目录不可写：{path}")
+        with self._lock:
+            self.store = DataStore(path)
+            self.data_dir = self.store.root
+            self.overrides = OverrideStore(self.store.root)
+            self._probe_cache.clear()
+            self._raw = {}
+            self._last_result = None
+            self._base_result = None
+            snap = self.reload()
+        saved = appconfig.set_data_dir(self.data_dir)
+        return {"dir": self.data_dir, "saved": saved,
+                "config": appconfig.config_path()}, snap
+
     # ---------------- 导入 ----------------
     def save_upload(self, filename: str, temp_path: str, size: int,
                     kind_hint: str = "") -> dict:
@@ -830,6 +865,10 @@ def _make_handler(state: AppState):
                     int(qs.get("limit", ["100"])[0] or 100)))
             if path == "/api/audit":
                 return self._json(state.audit())
+            if path == "/api/data-dir":
+                return self._json({"ok": True, "dir": state.data_dir,
+                                   "config": appconfig.config_path(),
+                                   "saved": appconfig.get_data_dir() == state.data_dir})
             return self._send(404, b"not found", "text/plain")
 
         def _route_post(self):
@@ -865,7 +904,52 @@ def _make_handler(state: AppState):
                 n, snap = state.clear_overrides()
                 return self._json({"ok": True, "removed": n,
                                    "state": self._snap_after(snap)})
+            if u.path == "/api/data-dir":
+                return self._switch_dir()
+            if u.path == "/api/data-dir/pick":
+                return self._pick_dir()
             return self._send(404, b"not found", "text/plain")
+
+        # ---- 换数据目录 ----
+        def _switch_dir(self):
+            try:
+                payload = self._json_body()
+            except ValueError as exc:
+                return self._json({"ok": False, "error": f"请求格式不对：{exc}"}, 400)
+            try:
+                info, snap = state.switch_data_dir(payload.get("path", ""))
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc),
+                                   "hint": "换一个有写权限的目录，或先手动建好"}, 400)
+            except Exception as exc:
+                return self._json({"ok": False, "error": f"切换失败：{exc}"}, 500)
+            msg = f"数据目录已切换到 {info['dir']}"
+            if not info["saved"]:
+                msg += "（但配置没写进去，下次启动可能还要选）"
+            return self._json({"ok": True, "message": msg, "dir": info["dir"],
+                               "saved": info["saved"], "config": info["config"],
+                               "state": self._snap_after(snap)})
+
+        def _pick_dir(self):
+            """在服务端弹原生选择框（浏览器没法给绝对路径）。"""
+            try:
+                chosen = winui.ask_directory(state.data_dir, console=False)
+            except Exception as exc:
+                return self._json({
+                    "ok": False,
+                    "error": f"无法弹出选择框：{exc}",
+                    "hint": "可以直接在页面上输入路径"}, 200)
+            if not chosen:
+                return self._json({"ok": False, "cancelled": True,
+                                   "error": "已取消"})
+            try:
+                info, snap = state.switch_data_dir(chosen)
+            except Exception as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            return self._json({"ok": True, "dir": info["dir"],
+                               "saved": info["saved"],
+                               "message": f"数据目录已切换到 {info['dir']}",
+                               "state": self._snap_after(snap)})
 
         # ---- 人工调整：一次提交多条，全部校验通过才落盘 ----
         def _overrides_batch(self):
@@ -999,31 +1083,136 @@ def _shutdown() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 端口：默认固定 8765；被占用时按用户选择处理
+# ---------------------------------------------------------------------------
+def port_busy(port: int) -> bool:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(0.4)
+    try:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+    finally:
+        s.close()
+
+
+def is_gmr_service(port: int, timeout: float = 2.0) -> bool:
+    """判断占用端口的到底是不是另一个 GMR（而不是别的程序）。"""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state",
+                                    timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        return isinstance(data, dict) and "stage" in data and "labels" in data
+    except Exception:
+        return False
+
+
+def request_quit(port: int, timeout: float = 5.0) -> bool:
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit",
+                                     data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def wait_port_free(port: int, timeout: float = 12.0) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        if not port_busy(port):
+            return True
+        time.sleep(0.25)
+    return not port_busy(port)
+
+
+def next_free_port(start: int, span: int = 30) -> int:
+    for p in range(start, min(start + span, 65535)):
+        if not port_busy(p):
+            return p
+    return start
+
+
+def handle_port_conflict(preferred: int, log=None):
+    """端口被占用时问用户。返回 (是否继续, 用哪个端口)。"""
+    log = log or (lambda m: None)
+    mine = is_gmr_service(preferred)
+    try:
+        if mine:
+            close = winui.confirm(
+                "GMR 已经在运行",
+                f"端口 {preferred} 上已经有一个 GMR 在运行。\n\n"
+                "点「是」：关掉旧的那个，启动本次\n"
+                "点「否」：停止启动，继续用旧的")
+            if not close:
+                return False, preferred
+            log(f"closing previous instance on {preferred}")
+            request_quit(preferred)
+            if wait_port_free(preferred):
+                return True, preferred
+            log("previous instance still holds port; switching")
+            return True, next_free_port(preferred + 1)
+        change = winui.confirm(
+            "端口被占用",
+            f"端口 {preferred} 被其他程序占用（不是 GMR）。\n\n"
+            "点「是」：自动换一个端口启动\n"
+            "点「否」：停止启动")
+        if not change:
+            return False, preferred
+        return True, next_free_port(preferred + 1)
+    except Exception as exc:                 # 没有图形界面
+        log(f"port conflict dialog unavailable: {exc}")
+        print(f"端口 {preferred} 被占用，自动换端口启动。")
+        return True, next_free_port(preferred + 1)
+
+
+# ---------------------------------------------------------------------------
 def serve(data_dir: str, port: int = 0, open_browser: bool = True,
           current_week: Optional[str] = None,
-          template: Optional[str] = None) -> None:
+          template: Optional[str] = None, log=None) -> None:
     global _HTTPD
+    log = log or (lambda m: None)
+    preferred = int(port or DEFAULT_PORT)
     state = AppState(data_dir, current_week, template)
+    handler = _make_handler(state)
+
     httpd = None
-    last_err: Optional[Exception] = None
-    for attempt in range(20):
-        try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", port + attempt if port else 0),
-                                        _make_handler(state))
-            break
-        except OSError as exc:
-            last_err = exc
-            continue
-    if httpd is None:
-        raise SystemExit(
-            f"无法启动本地服务：{last_err}\n"
-            "可能是端口被占用或安全软件拦截。可设置环境变量 GMR_PORT 换一个端口。")
+    chosen = preferred
+    try:
+        httpd = _Server(("127.0.0.1", chosen), handler)
+    except OSError as exc:
+        log(f"bind {chosen} failed: {exc}")
+        # 没有别的程序在听，却绑不上：多半是上一次退出后端口还在 TIME_WAIT。
+        # 先安静地重试一会儿，别拿"端口冲突"去吓用户。
+        if not port_busy(preferred):
+            for _ in range(12):
+                time.sleep(0.25)
+                try:
+                    httpd = _Server(("127.0.0.1", preferred), handler)
+                    chosen = preferred
+                    break
+                except OSError:
+                    continue
+        if httpd is None:
+            proceed, chosen = handle_port_conflict(preferred, log)
+            if not proceed:
+                print(f"已停止启动（端口 {preferred} 仍被占用）。")
+                log("stopped by user at port conflict")
+                return
+            try:
+                httpd = _Server(("127.0.0.1", chosen), handler)
+            except OSError as exc2:
+                print(f"端口 {chosen} 仍然不可用：{exc2}")
+                log(f"bind {chosen} failed: {exc2}")
+                raise SystemExit(2)
+
     _HTTPD = httpd
     actual = httpd.server_address[1]
     url = f"http://127.0.0.1:{actual}/"
     print(f"GMR 服务已启动：{url}")
     print(f"数据目录：{state.data_dir}")
+    if actual != preferred:
+        print(f"（默认端口 {preferred} 不可用，本次改用 {actual}）")
     print("关闭此窗口即退出（Ctrl+C）")
+    log(f"serving on {actual}")
     if open_browser:
         threading.Timer(0.6, lambda: _open_url(url)).start()
     try:

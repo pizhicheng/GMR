@@ -704,14 +704,18 @@ function renderImport(d){
       <div class="hint">支持 .xlsx / .xlsm；按表头自动识别类型，识别不出会让你手动指定</div>
     </div>
     <div class="kinds">${cards}</div>
-    <div class="small muted" style="margin:14px 0 4px">
-      数据保存在 <span class="mono">${esc(d.data_dir || '本地数据目录')}</span>，替换掉的旧文件会归档到 <span class="mono">archive/</span>。
+    <div style="margin:14px 0 4px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span class="small muted">数据目录：<span class="mono" id="dataDir">${esc(d.data_dir || '（未确定）')}</span></span>
+      <button class="btn line sm" id="btnChangeDir">更换目录</button>
+      <span class="small muted">替换掉的旧文件会归档到该目录下的 <span class="mono">archive/</span></span>
     </div>
   </div></div></div>`;
 
   $('#pickAll').onclick = () => pick('');
   $('#dz').onclick = () => pick('');
   $('#demoBtn').onclick = () => loadDemo();
+  const cd = $('#btnChangeDir');
+  if (cd) cd.onclick = () => changeDataDir();
   const back = $('#backResults');
   if (back) back.onclick = () => { S.view = 'results'; render(); };
   $$('[data-pick]').forEach(b => b.onclick = e => { e.stopPropagation(); pick(b.dataset.pick); });
@@ -1335,6 +1339,65 @@ async function submitPending(){
     },
   });
   renderEditBar();
+}
+
+/* =====================================================================
+   更换数据目录（服务端弹原生选择框，浏览器只发请求）
+   ===================================================================== */
+async function changeDataDir(){
+  const cur = (S.data && S.data.data_dir) || '';
+  const ok = await modal({
+    title: '更换数据目录',
+    body: `<p>当前目录：<span class="mono">${esc(cur)}</span></p>
+      <p>点「选择新目录」后会弹出一个文件夹选择窗口。换过去只影响之后读写，
+         <b>旧目录里的文件不会被移动或删除</b>。</p>
+      <p class="small muted">如果没弹窗，可以直接在下一个对话框里粘贴路径。</p>`,
+    ok: '选择新目录', cancel: '取消',
+  });
+  if (!ok) return;
+  try {
+    const j = await api('/api/data-dir/pick', {method: 'POST'});
+    if (j.ok){
+      apply(j.state);
+      toast(j.message || '已切换数据目录', 'ok');
+      return;
+    }
+    if (j.cancelled) { toast('已取消', 'warn'); return; }
+    await manualDataDir(j.hint || j.error || '没能弹出选择框');
+  } catch(e){
+    await manualDataDir(e.message);
+  }
+}
+
+async function manualDataDir(hint){
+  let value = '';
+  const ok = await modal({
+    title: '输入数据目录',
+    body: `<p class="small">${esc(hint || '')}</p>
+      <label class="small" style="display:block;margin-top:8px">目录绝对路径（不存在会自动创建）</label>
+      <input class="reasonbox" id="dirInput" placeholder="D:\\GMR\\data">
+      <div class="warnline">可以从资源管理器地址栏复制路径粘贴进来。</div>`,
+    ok: '切换到此目录',
+    onOk: () => {
+      const el = $('#dirInput');
+      value = (el ? el.value : '').trim();
+      if (!value){ toast('请输入路径', 'warn'); return false; }
+      return true;
+    },
+  });
+  if (!ok || !value) return;
+  try {
+    const j = await api('/api/data-dir', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({path: value}),
+    });
+    if (!j.ok) throw new Error(j.error || '切换失败');
+    apply(j.state);
+    toast(j.message || '已切换数据目录', 'ok');
+  } catch(e){
+    toast('切换失败', 'err', e.message, 8000);
+  }
 }
 
 /* =====================================================================

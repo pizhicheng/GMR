@@ -7,7 +7,7 @@ python3 -m PyInstaller gmr.spec --noconfirm --clean
 
 ARCH=$(uname -m)
 NAME="GMR-mac-${ARCH}"
-rm -rf "release/${NAME}" "release/${NAME}.zip" "release/GMR.app"
+rm -rf "release/${NAME}.app" "release/${NAME}" "release/${NAME}.zip" "release/GMR.app"
 mkdir -p release
 cp -R dist/GMR.app "release/${NAME}.app"
 cp "build/使用说明.txt" "release/"

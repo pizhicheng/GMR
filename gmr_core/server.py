@@ -20,8 +20,8 @@ from urllib.parse import parse_qs, urlparse
 
 from .engine import GmrResult, compute
 from .export_gmr import export_gmr
-from .ingest import (load_fcst, load_gmr_master, load_orders_833,
-                     load_stock, load_undelivered)
+from .ingest import (Diag, load_fcst, load_gmr_master, load_orders_833,
+                     load_stock, load_undelivered, probe_file)
 from .week import WeekKey, parse_week
 
 __all__ = ["serve", "AppState"]
@@ -78,6 +78,7 @@ class AppState:
         self.files = {}
         self.loading = True
         self.missing = []
+        self.diags = {}
         self._lock = threading.Lock()
         threading.Thread(target=self._initial_load, args=(current_week,),
                          daemon=True).start()
@@ -112,11 +113,17 @@ class AppState:
                           "undelivered": undel, "stock": stock}
             self.template = self.template or gmr
 
-            mats = load_gmr_master(gmr)
-            book = load_fcst(fcst)
-            orders, w1 = load_orders_833(o833)
-            undel_lines, w2 = load_undelivered(undel)
-            stock_map = load_stock(stock)
+            self.diags = {}
+            def _diag(kind, path):
+                d = Diag(path=path, kind=kind)
+                self.diags[kind] = d
+                return d
+
+            mats = load_gmr_master(gmr, diag=_diag("gmr", gmr))
+            book = load_fcst(fcst, diag=_diag("fcst", fcst))
+            orders, w1 = load_orders_833(o833, diag=_diag("orders", o833))
+            undel_lines, w2 = load_undelivered(undel, diag=_diag("undelivered", undel))
+            stock_map = load_stock(stock, diag=_diag("stock", stock))
 
             weeks = sorted(book.weeks)
             # 默认当前周：优先参数 → GMR 文件名里的周（KingUnion GMR WK2647）→ FCST 首周
@@ -138,8 +145,19 @@ class AppState:
         if self.loading:
             return {"ok": False, "loading": True, "error": None}
         if getattr(self, "missing", None) and not self.result:
+            srcs = []
+            for f in self.current_files():
+                if not f["kind"]:
+                    continue
+                try:
+                    d = probe_file(os.path.join(self.data_dir, f["name"]), f["kind"])
+                    d.kind = f["kind"]
+                    srcs.append(d.as_dict())
+                except Exception:
+                    pass
             return {"ok": True, "empty": True, "missing": self.missing,
-                    "files": self.current_files(), "labels": KIND_LABEL}
+                    "files": self.current_files(), "labels": KIND_LABEL,
+                    "sources": srcs}
         if self.error or not self.result:
             return {"ok": False, "error": self.error or "未知错误"}
         r = self.result
@@ -184,6 +202,7 @@ class AppState:
             "materials": mats,
             "alerts": {k: v[:200] for k, v in alerts.items()},
             "files": {k: os.path.basename(v) for k, v in self.files.items()},
+            "sources": [d.as_dict() for d in self.diags.values()],
         }
 
     def current_files(self):
@@ -196,9 +215,26 @@ class AppState:
                             "label": KIND_LABEL.get(detect_kind(f), "未识别")})
         return out
 
-    def save_upload(self, name: str, blob: bytes) -> str:
-        """保存上传文件；同类型旧文件自动替换（自留版除外）。"""
-        kind = detect_kind(name)
+    def save_upload(self, name: str, blob: bytes, kind_hint: str = "") -> dict:
+        """保存上传文件；先探测类型与表头，再决定归到哪一类。"""
+        import tempfile
+        ext = os.path.splitext(name)[1] or ".xlsx"
+        fd, tmp = tempfile.mkstemp(suffix=ext)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(blob)
+            diag = probe_file(tmp, kind_hint or None)
+        except Exception as exc:
+            probe_err = str(exc)
+            diag = Diag(path=name)
+            diag.notes.append(f"无法打开文件：{probe_err}")
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+        kind = kind_hint or diag.kind or detect_kind(name)
         os.makedirs(self.data_dir, exist_ok=True)
         if kind:
             for f in self.current_files():
@@ -210,7 +246,16 @@ class AppState:
         safe = os.path.basename(name)
         with open(os.path.join(self.data_dir, safe), "wb") as fh:
             fh.write(blob)
-        return kind or ""
+
+        # 用真实文件的路径重新 probe 一次，给界面准确的预览
+        try:
+            real = probe_file(os.path.join(self.data_dir, safe), kind_hint or None)
+            if not real.kind and kind:
+                real.kind = kind
+            diag = real
+        except Exception:
+            pass
+        return {"kind": kind or "", "diag": diag.as_dict()}
 
     def add_manual_placeholders(self):
         pass
@@ -254,13 +299,16 @@ def _make_handler(state: AppState):
                 try:
                     qs = parse_qs(u.query)
                     name = qs.get("name", [""])[0]
+                    kind_hint = qs.get("kind", [""])[0]
                     length = int(self.headers.get("Content-Length") or 0)
                     blob = self.rfile.read(length) if length else b""
                     if not name or not blob:
                         return self._json({"ok": False, "error": "空文件"}, 400)
-                    kind = state.save_upload(name, blob)
+                    res = state.save_upload(name, blob, kind_hint)
+                    kind = res["kind"]
                     return self._json({"ok": True, "kind": kind,
                                        "label": KIND_LABEL.get(kind, "未识别"),
+                                       "diag": res["diag"],
                                        "files": state.current_files()})
                 except Exception as exc:
                     return self._json({"ok": False, "error": str(exc)}, 500)

@@ -1,57 +1,132 @@
-"""数据读取（ingest）—— 把 5 类 Excel 读成规范结构。
+"""数据读取（ingest）—— 表头驱动，不依赖固定列号与固定 sheet 名。
 
-设计原则：
-    1. 只读不写（原文件永远不改）；
-    2. 任何识别不了的值都进 warnings，不静默丢弃；
-    3. 所有日期/周一律转成 WeekKey 后再参与计算。
+三条原则：
+    1. 找 sheet：按关键字模糊匹配（"订单总表-20260224" → 含"订单总表"即命中）；
+    2. 找列：按表头文字匹配（支持别名），列顺序变了也能读；
+    3. 读不到的东西进 warnings / diagnostics，绝不静默丢。
 """
 from __future__ import annotations
 
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import openpyxl
 
-from .normalize import (norm_12nc, norm_model, norm_pn, norm_region,
-                        norm_text, split_12nc_cell, split_pns)
+from .normalize import (model_family, norm_12nc, norm_date, norm_pn,
+                        norm_region, norm_text, split_12nc_cell, split_pns)
 from .week import WeekKey, parse_week
 
 __all__ = [
-    "Warning_", "Material", "OrderLine", "UndeliveredLine",
-    "FcstBook", "load_gmr_master", "load_fcst", "load_orders_833",
-    "load_undelivered", "load_stock",
+    "Warning_", "Material", "OrderLine", "UndeliveredLine", "FcstBook",
+    "Diag", "load_gmr_master", "load_fcst", "load_orders_833",
+    "load_undelivered", "load_stock", "read_gmr_weeks", "probe_file",
+    "KF_UNCONSTR",
 ]
-
 
 # ---------------------------------------------------------------------------
 @dataclass
 class Warning_:
     level: str          # block / warn / info
-    source: str         # 文件名
-    where: str          # 行/列定位
+    source: str
+    where: str
     message: str
 
 
 @dataclass
+class Diag:
+    """一份文件的解析诊断，给界面展示用。"""
+    path: str
+    kind: str = ""
+    sheet: str = ""
+    header_row: int = 0
+    data_rows: int = 0
+    fields: Dict[str, str] = field(default_factory=dict)   # 业务字段 -> 实际列名
+    missing: List[str] = field(default_factory=list)       # 必需但没找到的字段
+    notes: List[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {"file": os.path.basename(self.path), "kind": self.kind,
+                "sheet": self.sheet, "header_row": self.header_row,
+                "rows": self.data_rows, "fields": self.fields,
+                "missing": self.missing, "notes": self.notes}
+
+
+# ---------------------------------------------------------------------------
+# 通用工具：按关键字找 sheet、按表头找列
+# ---------------------------------------------------------------------------
+def _pick_sheet(wb, *keywords: str, fallback_index: int = 0):
+    """按关键字模糊匹配 sheet 名；都不中就退回第 N 个。"""
+    for name in wb.sheetnames:
+        n = norm_text(name).lower()
+        if any(k.lower() in n for k in keywords):
+            return wb[name]
+    return wb[wb.sheetnames[min(fallback_index, len(wb.sheetnames) - 1)]]
+
+
+def _find_header(rows: List[Tuple], required: List[str], scan: int = 12) -> Optional[int]:
+    """在前 N 行里找表头：所有 required 关键字都能在某一行的单元格里找到。"""
+    for i, row in enumerate(rows[:scan]):
+        cells = [norm_text(v).upper() for v in row if v is not None]
+        if not cells:
+            continue
+        if all(any(req.upper() in c for c in cells) for req in required):
+            return i
+    return None
+
+
+def _col(header: Tuple, *aliases: str, required: bool = True) -> Optional[int]:
+    """按别名找列下标。"""
+    for i, h in enumerate(header):
+        hn = norm_text(h).upper().replace("\n", "")
+        if not hn:
+            continue
+        for a in aliases:
+            if a.upper() in hn:
+                return i
+    return None
+
+
+def _find_label_col(rows: List[Tuple], hi: int) -> Optional[int]:
+    """行标签列的表头是空的，按内容识别：某列连续出现 Order/Intake/Supply/Shortage。"""
+    width = max((len(r) for r in rows[hi + 1:hi + 12]), default=0)
+    for c in range(width):
+        vals = {norm_text(r[c]) for r in rows[hi + 1:hi + 12] if c < len(r)}
+        if "Order" in vals and "Shortage" in vals:
+            return c
+    return None
+
+
+def _get(row: Tuple, idx: Optional[int], default=None):
+    if idx is None or idx >= len(row):
+        return default
+    return row[idx]
+
+
+def _read_rows(ws, max_rows: int = 20000, max_col: int = 200) -> List[Tuple]:
+    return list(ws.iter_rows(min_row=1, max_row=min(ws.max_row, max_rows),
+                             max_col=min(ws.max_column, max_col), values_only=True))
+
+
+# ---------------------------------------------------------------------------
+@dataclass
 class Material:
-    """GMR 表的一组物料（4 行 = 1 个 Material）。"""
-    key: str                        # "{pn}|{ph_12nc}"
+    key: str
     pn: str
     pn_aliases: List[str]
     ph_12nc: str
-    spec: str                       # 描述，如 IP20欧规20WCE
-    mtype: str                      # 物料大类
+    spec: str
+    mtype: str
     manufacturer: str
     mpn: str
     moq: Optional[float]
     mpq: Optional[float]
     lt_weeks: Optional[float]
     usage: float
-    id12ncs: List[str]              # F 列覆盖的成品 12NC
-    manual: bool = False            # 越南版：四个数人工维护
-    row: int = 0                    # 在 GMR 表中的起始行（导出时原位写回）
+    id12ncs: List[str]
+    manual: bool = False
+    row: int = 0
 
 
 @dataclass
@@ -60,7 +135,7 @@ class OrderLine:
     model: str
     family: Optional[str]
     region: str
-    req_week: Optional[WeekKey]     # 要求入库交期
+    req_week: Optional[WeekKey]
     qty: float
     po: str = ""
     customer_po: str = ""
@@ -73,7 +148,7 @@ class UndeliveredLine:
     pn: str
     id12nc: str
     qty: float
-    eta_week: Optional[WeekKey]     # 到货时间；'处理中' -> None
+    eta_week: Optional[WeekKey]
     eta_raw: str = ""
     so_no: str = ""
     po: str = ""
@@ -81,9 +156,8 @@ class UndeliveredLine:
 
 @dataclass
 class FcstBook:
-    """客户预测：{12nc: {key_figure: {WeekKey: qty}}}"""
     data: Dict[str, Dict[str, Dict[WeekKey, float]]] = field(default_factory=dict)
-    usage: Dict[str, float] = field(default_factory=dict)     # 12NC -> BaseUOM2PCE
+    usage: Dict[str, float] = field(default_factory=dict)
     weeks: List[WeekKey] = field(default_factory=list)
     warnings: List[Warning_] = field(default_factory=list)
 
@@ -96,68 +170,122 @@ class FcstBook:
 
 
 # ---------------------------------------------------------------------------
-# GMR 表：既是输入（物料主数据）也是输出模板
+# GMR 表（物料主数据 + 导出模板）
 # ---------------------------------------------------------------------------
+_GMR_FIELDS = {
+    "物料大类": (["TYPE"], ""),
+    "P/N": (["P/N", "PN"], "pn"),
+    "覆盖的 12NC": (["INCLUDING PRODUCT 12NC", "12NC"], "id12nc"),
+    "规格描述": (["DESCRIPTION"], "spec"),
+    "用量": (["TOTAL USAGE", "USAGE"], "usage"),
+    "单位": (["UNIT"], ""),
+    "供应商": (["MANUFACTURER"], "mfr"),
+    "PH-12NC": (["PH-12NC"], "ph"),
+    "厂内料号": (["MPN"], "mpn"),
+    "MOQ": (["MOQ"], "moq"),
+    "MPQ": (["MPQ"], "mpq"),
+    "L/T": (["L/T"], "lt"),
+    # 行标签列无表头，见 _find_label_col
+}
+
 _LABELS = ("Order", "Intake", "Supply", "Shortage")
-_COL = dict(type=4, pn=5, id12nc=6, desc=7, usage=8, unit=9, mfr=10,
-            ph12nc=11, mpn=12, moq=13, mpq=14, lt=15, label=23)
 
 
-def load_gmr_master(path: str, sheet: str = "WK47 GMR",
-                    warnings: Optional[List[Warning_]] = None) -> List[Material]:
-    """读取 GMR 表的物料主数据（每组取 Order 行）。"""
+def load_gmr_master(path: str, sheet: Optional[str] = None,
+                    warnings: Optional[List[Warning_]] = None,
+                    diag: Optional[Diag] = None) -> List[Material]:
     wb = openpyxl.load_workbook(path, data_only=True)
-    ws = wb[sheet]
+    ws = wb[sheet] if sheet and sheet in wb.sheetnames else _pick_sheet(wb, "gmr")
+    rows = _read_rows(ws)
+    wb.close()
+
+    if diag is not None:
+        diag.sheet = ws.title
+
+    hi = _find_header(rows, ["P/N", "TOTAL USAGE"], scan=10) \
+        or _find_header(rows, ["P/N"], scan=10)
+    if hi is None:
+        raise ValueError(f"{os.path.basename(path)}：找不到表头（需要含 P/N 与 Total Usage 的行）")
+    header = rows[hi]
+    if diag is not None:
+        diag.header_row = hi + 1
+
+    idx = {"行标签": _find_label_col(rows, hi)}
+    if idx["行标签"] is not None and diag is not None:
+        diag.fields["行标签"] = f"第 {idx['行标签']+1} 列（按内容识别）"
+    elif diag is not None:
+        diag.missing.append("行标签")
+    for biz, (aliases, _key) in _GMR_FIELDS.items():
+        c = _col(header, *aliases, required=False)
+        idx[biz] = c
+        if c is not None and diag is not None:
+            diag.fields[biz] = norm_text(header[c])
+        if c is None:
+            if diag is not None:
+                diag.missing.append(biz)
+            if biz in ("P/N", "覆盖的 12NC", "行标签") and warnings is not None:
+                warnings.append(Warning_("block", os.path.basename(path),
+                                         f"表头第 {hi+1} 行", f"缺少必需列：{biz}"))
+
     out: List[Material] = []
-    for r in range(2, ws.max_row + 1):
-        if norm_text(ws.cell(row=r, column=_COL["label"]).value) != "Order":
+    seen = set()
+    for r in range(hi + 1, len(rows)):
+        row = rows[r]
+        label = norm_text(_get(row, idx["行标签"]))
+        if label not in _LABELS:
             continue
-        pns = split_pns(ws.cell(row=r, column=_COL["pn"]).value)
-        ph = norm_12nc(ws.cell(row=r, column=_COL["ph12nc"]).value)
+        if label != "Order":
+            continue
+        pns = split_pns(_get(row, idx["P/N"]))
+        ph = norm_12nc(_get(row, idx["PH-12NC"]))
         pn = pns[0] if pns else ""
         m = Material(
-            key=f"{pn}|{ph}",
-            pn=pn,
-            pn_aliases=pns[1:],
-            ph_12nc=ph,
-            spec=norm_text(ws.cell(row=r, column=_COL["desc"]).value),
-            mtype=norm_text(ws.cell(row=r, column=_COL["type"]).value),
-            manufacturer=norm_text(ws.cell(row=r, column=_COL["mfr"]).value),
-            mpn=norm_text(ws.cell(row=r, column=_COL["mpn"]).value),
-            moq=ws.cell(row=r, column=_COL["moq"]).value,
-            mpq=ws.cell(row=r, column=_COL["mpq"]).value,
-            lt_weeks=ws.cell(row=r, column=_COL["lt"]).value,
-            usage=float(ws.cell(row=r, column=_COL["usage"]).value or 1),
-            id12ncs=split_12nc_cell(ws.cell(row=r, column=_COL["id12nc"]).value),
-            row=r,
+            key=f"{pn}|{ph}", pn=pn, pn_aliases=pns[1:], ph_12nc=ph,
+            spec=norm_text(_get(row, idx["规格描述"])),
+            mtype=norm_text(_get(row, idx["物料大类"])),
+            manufacturer=norm_text(_get(row, idx["供应商"])),
+            mpn=norm_text(_get(row, idx["厂内料号"])),
+            moq=_get(row, idx["MOQ"]), mpq=_get(row, idx["MPQ"]),
+            lt_weeks=_get(row, idx["L/T"]),
+            usage=float(_get(row, idx["用量"], 1) or 1),
+            id12ncs=split_12nc_cell(_get(row, idx["覆盖的 12NC"])),
+            row=r + 1,
         )
-        if not pn:
-            warnings and warnings.append(Warning_(
-                "warn", os.path.basename(path), f"r{r}", "物料无 P/N，用 PH-12NC 作标识"))
-        if m.key in {x.key for x in out}:
-            warnings and warnings.append(Warning_(
-                "info", os.path.basename(path), f"r{r}",
-                f"主键重复 {m.key}，将按独立物料处理（国内/越南版）"))
+        if not m.pn and warnings is not None:
+            warnings.append(Warning_("warn", os.path.basename(path), f"第 {r+1} 行",
+                                     "物料无 P/N，用 PH-12NC 作标识"))
+        if m.key in seen and warnings is not None:
+            warnings.append(Warning_("info", os.path.basename(path), f"第 {r+1} 行",
+                                     f"主键重复 {m.key}（国内版/越南版各自独立）"))
+        seen.add(m.key)
         out.append(m)
-    wb.close()
+
+    if diag is not None:
+        diag.data_rows = len(out)
     return out
 
 
-def read_gmr_weeks(path: str, sheet: str = "WK47 GMR") -> List[WeekKey]:
+def read_gmr_weeks(path: str, sheet: Optional[str] = None) -> List[WeekKey]:
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
-    ws = wb[sheet]
+    ws = wb[sheet] if sheet and sheet in wb.sheetnames else _pick_sheet(wb, "gmr")
     hdr = next(ws.iter_rows(min_row=1, max_row=1, max_col=400, values_only=True))
     wb.close()
     return [w for w in (parse_week(h) for h in hdr) if w]
 
 
 # ---------------------------------------------------------------------------
-# 客户预测 FCST
+# 客户预测
 # ---------------------------------------------------------------------------
+KF_UNCONSTR = "Vendor Intake Plan - Unconstr - Snapshot"
+KF_ORDER = "Production Requested (Vendor)"
+KF_CONFIRMED = "Production Confirmed"
+KF_SUPPLIER = "Vendor Intake Plan - Supplier Input"
+KF_BALANCE = "BALANCE"
+
+
 def _canon_kf(raw: str) -> str:
-    """把真实表里五花八门的 Key Figure 名归一（含 (N)/(N-1) 后缀、全角/多空格、长横线）。"""
     s = norm_text(raw).replace("\u2013", "-").replace("\u2014", "-")
-    s = re.sub(r"\s*\(\s*[Nn]\s*\)\s*$", "", s)      # 去掉结尾 (N)
+    s = re.sub(r"\s*\(\s*[Nn]\s*\)\s*$", "", s)
     s = re.sub(r"\s*-\s*", " - ", s)
     low = s.lower()
     if "unconstr" in low:
@@ -173,144 +301,308 @@ def _canon_kf(raw: str) -> str:
     return s
 
 
-KF_UNCONSTR = "Vendor Intake Plan - Unconstr - Snapshot"
-KF_ORDER = "Production Requested (Vendor)"
-KF_CONFIRMED = "Production Confirmed"
-KF_SUPPLIER = "Vendor Intake Plan - Supplier Input"
-KF_BALANCE = "BALANCE"
+_FCST_FIELDS = {
+    "产品 12NC": ["PRODUCT ID"],
+    "品名": ["PRODUCT DESCRIPTION"],
+    "单位换算": ["BASE UOM TO PCE", "UOM TO PCE"],
+    "指标": ["KEY FIGURE"],
+}
 
 
-def load_fcst(path: str, sheet: str = "Intake Plan") -> FcstBook:
+def load_fcst(path: str, sheet: Optional[str] = None,
+              diag: Optional[Diag] = None) -> FcstBook:
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
-    ws = wb[sheet]
-    rows = list(ws.iter_rows(min_row=1, max_row=min(ws.max_row, 20000),
-                             max_col=90, values_only=True))
+    ws = wb[sheet] if sheet and sheet in wb.sheetnames else _pick_sheet(wb, "intake plan", "intake")
+    rows = _read_rows(ws, max_rows=20000, max_col=120)
+    title = ws.title
     wb.close()
 
-    hdr_idx = next(i for i, r in enumerate(rows) if r and r[0] == "Version")
-    hdr = rows[hdr_idx]
-    week_cols: List[Tuple[WeekKey, int]] = []
-    for j, h in enumerate(hdr):
-        w = parse_week(h)
-        if w:
-            week_cols.append((w, j))
+    if diag is not None:
+        diag.sheet = title
 
+    hi = _find_header(rows, ["PRODUCT ID", "KEY FIGURE"], scan=12)
+    if hi is None:
+        raise ValueError(f"{os.path.basename(path)}：找不到表头（需要含 Product ID 与 Key Figure 的行）")
+    header = rows[hi]
+    if diag is not None:
+        diag.header_row = hi + 1
+
+    ci = {}
+    for biz, aliases in _FCST_FIELDS.items():
+        c = _col(header, *aliases, required=False)
+        ci[biz] = c
+        if c is not None and diag is not None:
+            diag.fields[biz] = norm_text(header[c])
+        if c is None and diag is not None:
+            diag.missing.append(biz)
+
+    week_cols = [(w, j) for j, h in enumerate(header) if (w := parse_week(h))]
     book = FcstBook(weeks=[w for w, _ in week_cols])
-    for r in rows[hdr_idx + 1:]:
-        if not r or not r[3]:
-            continue
-        nc = norm_12nc(r[3])
+    if diag is not None:
+        diag.notes.append(f"识别到 {len(week_cols)} 个周列"
+                          + (f"（{book.weeks[0].iso()} → {book.last_week.iso()}）" if book.weeks else ""))
+
+    n = 0
+    for r in rows[hi + 1:]:
+        nc = norm_12nc(_get(r, ci["产品 12NC"]))
         if not nc:
             continue
-        kf = _canon_kf(r[9])
+        kf = _canon_kf(_get(r, ci["指标"]))
         if not kf:
             continue
-        conv = r[6]
+        conv = _get(r, ci["单位换算"])
         try:
             book.usage.setdefault(nc, float(conv) if conv else 1.0)
         except (TypeError, ValueError):
             book.usage.setdefault(nc, 1.0)
         series = book.data.setdefault(nc, {}).setdefault(kf, {})
         for w, j in week_cols:
-            v = r[j]
+            v = r[j] if j < len(r) else None
             if isinstance(v, (int, float)) and v:
                 series[w] = series.get(w, 0.0) + float(v)
+        n += 1
+
+    if diag is not None:
+        diag.data_rows = n
+        diag.notes.append(f"覆盖 {len(book.data)} 个 12NC")
     return book
 
 
 # ---------------------------------------------------------------------------
 # 833 订单表
 # ---------------------------------------------------------------------------
-_833_COL = dict(seq=1, order_date=2, req_date=3, priority=4, transport=5,
-                status=6, prod_no=7, po=8, cust_po=9, dest=10, sku=11,
-                qty=12, model=16, length=17, region=18)
+_833_FIELDS = {
+    "序号": ["序号"],
+    "要求入库交期": ["要求入库交期", "要求入库"],
+    "PO": ["PO"],
+    "客户 PO": ["CUSTOMER PO"],
+    "目的地": ["目的地"],
+    "SKU": ["SKU"],
+    "数量": ["数量"],
+    "型号": ["型号"],
+    "地区": ["地区"],
+    "订单状态": ["订单状态"],
+}
 
 
-def load_orders_833(path: str, sheet: str = "订单总表-20260224") -> Tuple[List[OrderLine], List[Warning_]]:
+def load_orders_833(path: str, sheet: Optional[str] = None,
+                    diag: Optional[Diag] = None) -> Tuple[List[OrderLine], List[Warning_]]:
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
-    ws = wb[sheet]
+    ws = wb[sheet] if sheet and sheet in wb.sheetnames else _pick_sheet(wb, "订单总表", "订单")
+    rows = _read_rows(ws, max_rows=20000, max_col=30)
+    title = ws.title
+    wb.close()
+
+    if diag is not None:
+        diag.sheet = title
+
+    hi = _find_header(rows, ["SKU", "数量"], scan=10)
+    if hi is None:
+        raise ValueError(f"{os.path.basename(path)}：找不到表头（需要含 SKU 与 数量 的行）")
+    header = rows[hi]
+    if diag is not None:
+        diag.header_row = hi + 1
+
+    ci = {}
+    for biz, aliases in _833_FIELDS.items():
+        c = _col(header, *aliases, required=False)
+        # "PO" 会误命中 "Customer PO"，单独修正
+        if biz == "PO" and c is not None and "CUSTOMER" in norm_text(header[c]).upper():
+            c = next((i for i, h in enumerate(header)
+                      if norm_text(h).upper().strip() == "PO"), c)
+        ci[biz] = c
+        if c is not None and diag is not None:
+            diag.fields[biz] = norm_text(header[c])
+        if c is None and diag is not None:
+            diag.missing.append(biz)
+
     out: List[OrderLine] = []
     warns: List[Warning_] = []
-    for i, r in enumerate(ws.iter_rows(min_row=3, max_row=min(ws.max_row, 20000),
-                                       max_col=20, values_only=True), start=3):
-        if r[_833_COL["seq"] - 1] is None:
+    for i, r in enumerate(rows[hi + 1:], start=hi + 2):
+        if _get(r, ci["序号"]) is None:
             continue
-        nc = norm_12nc(r[_833_COL["sku"] - 1])
+        nc = norm_12nc(_get(r, ci["SKU"]))
         if not nc:
-            warns.append(Warning_("warn", os.path.basename(path), f"r{i}", "SKU 为空"))
+            warns.append(Warning_("warn", os.path.basename(path), f"第 {i} 行", "SKU 为空"))
             continue
-        qty = r[_833_COL["qty"] - 1]
+        qty = _get(r, ci["数量"])
         if not isinstance(qty, (int, float)):
-            warns.append(Warning_("warn", os.path.basename(path), f"r{i}",
+            warns.append(Warning_("warn", os.path.basename(path), f"第 {i} 行",
                                   f"数量非数值：{qty!r}"))
             continue
-        from .normalize import norm_date
-        d = norm_date(r[_833_COL["req_date"] - 1])
+        raw_date = _get(r, ci["要求入库交期"])
+        d = norm_date(raw_date)
         wk = parse_week(d) if d else None
         if wk is None:
-            warns.append(Warning_("warn", os.path.basename(path), f"r{i}",
-                                  f"要求入库交期无法解析：{r[_833_COL['req_date'] - 1]!r}"))
-        model_raw = r[_833_COL["model"] - 1]
-        from .normalize import model_family
+            warns.append(Warning_("warn", os.path.basename(path), f"第 {i} 行",
+                                  f"要求入库交期无法解析：{raw_date!r}"))
+        model_raw = _get(r, ci["型号"])
         out.append(OrderLine(
-            id12nc=nc,
-            model=norm_text(model_raw),
-            family=model_family(model_raw),
-            region=norm_region(r[_833_COL["region"] - 1]),
-            req_week=wk,
-            qty=float(qty),
-            po=norm_text(r[_833_COL["po"] - 1]),
-            customer_po=norm_text(r[_833_COL["cust_po"] - 1]),
-            dest=norm_text(r[_833_COL["dest"] - 1]),
-            status_raw=norm_text(r[_833_COL["status"] - 1]),
+            id12nc=nc, model=norm_text(model_raw), family=model_family(model_raw),
+            region=norm_region(_get(r, ci["地区"])), req_week=wk, qty=float(qty),
+            po=norm_text(_get(r, ci["PO"])), customer_po=norm_text(_get(r, ci["客户 PO"])),
+            dest=norm_text(_get(r, ci["目的地"])),
+            status_raw=norm_text(_get(r, ci["订单状态"])),
         ))
-    wb.close()
+    if diag is not None:
+        diag.data_rows = len(out)
     return out, warns
 
 
 # ---------------------------------------------------------------------------
-# 未交货订单（Supply 来源）
+# 未交货订单
 # ---------------------------------------------------------------------------
-def load_undelivered(path: str) -> Tuple[List[UndeliveredLine], List[Warning_]]:
-    from .normalize import norm_date
+_UNDEL_FIELDS = {
+    "客户物料号": ["客户物料号"],
+    "产品编号": ["产品编号"],
+    "出货数量": ["出货数量"],
+    "到货时间": ["到货时间"],
+    "销售订单号": ["惠州销售订单号", "销售订单号"],
+    "P.O.": ["P.O.", "PO"],
+}
+
+
+def load_undelivered(path: str, sheet: Optional[str] = None,
+                     diag: Optional[Diag] = None) -> Tuple[List[UndeliveredLine], List[Warning_]]:
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
-    ws = wb[wb.sheetnames[0]]
+    ws = wb[sheet] if sheet and sheet in wb.sheetnames else wb[wb.sheetnames[0]]
+    rows = _read_rows(ws, max_rows=5000, max_col=20)
+    title = ws.title
+    wb.close()
+
+    if diag is not None:
+        diag.sheet = title
+
+    hi = _find_header(rows, ["客户物料号"], scan=10) or _find_header(rows, ["出货数量"], scan=10)
+    if hi is None:
+        raise ValueError(f"{os.path.basename(path)}：找不到表头（需要含 客户物料号 / 出货数量 的行）")
+    header = rows[hi]
+    if diag is not None:
+        diag.header_row = hi + 1
+
+    ci = {}
+    for biz, aliases in _UNDEL_FIELDS.items():
+        c = _col(header, *aliases, required=False)
+        ci[biz] = c
+        if c is not None and diag is not None:
+            diag.fields[biz] = norm_text(header[c])
+        if c is None and diag is not None:
+            diag.missing.append(biz)
+
     out: List[UndeliveredLine] = []
     warns: List[Warning_] = []
-    for i, r in enumerate(ws.iter_rows(min_row=2, max_row=min(ws.max_row, 5000),
-                                       max_col=11, values_only=True), start=2):
-        if r[0] is None and r[6] is None:
-            continue
-        pn = norm_pn(r[6])
-        qty = r[8]
+    for i, r in enumerate(rows[hi + 1:], start=hi + 2):
+        pn = norm_pn(_get(r, ci["客户物料号"]))
+        qty = _get(r, ci["出货数量"])
         if not pn or not isinstance(qty, (int, float)):
             continue
-        raw_eta = r[9]
+        raw_eta = _get(r, ci["到货时间"])
         d = norm_date(raw_eta)
         wk = parse_week(d) if d else None
         if wk is None:
-            warns.append(Warning_("warn", os.path.basename(path), f"r{i}",
+            warns.append(Warning_("warn", os.path.basename(path), f"第 {i} 行",
                                   f"到货时间非日期：{raw_eta!r}（不计入 Supply）"))
         out.append(UndeliveredLine(
-            pn=pn, id12nc=norm_12nc(r[5]), qty=float(qty),
+            pn=pn, id12nc=norm_12nc(_get(r, ci["产品编号"])), qty=float(qty),
             eta_week=wk, eta_raw=norm_text(raw_eta),
-            so_no=norm_text(r[2]), po=norm_text(r[3]),
+            so_no=norm_text(_get(r, ci["销售订单号"])), po=norm_text(_get(r, ci["P.O."])),
         ))
-    wb.close()
+    if diag is not None:
+        diag.data_rows = len(out)
     return out, warns
 
 
 # ---------------------------------------------------------------------------
-# 每周物料盘算（Stock 来源）
+# 每周物料盘算（Stock）
 # ---------------------------------------------------------------------------
-def load_stock(path: str) -> Dict[str, float]:
+def load_stock(path: str, sheet: Optional[str] = None,
+               diag: Optional[Diag] = None) -> Dict[str, float]:
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
-    ws = wb[wb.sheetnames[0]]
+    ws = wb[sheet] if sheet and sheet in wb.sheetnames else wb[wb.sheetnames[0]]
+    rows = _read_rows(ws, max_rows=500, max_col=10)
+    title = ws.title
+    wb.close()
+
+    if diag is not None:
+        diag.sheet = title
+
+    hi = _find_header(rows, ["物料编码"], scan=10)
+    if hi is None:
+        raise ValueError(f"{os.path.basename(path)}：找不到表头（需要含 物料编码 的行）")
+    header = rows[hi]
+    if diag is not None:
+        diag.header_row = hi + 1
+
+    c_pn = _col(header, "物料编码", "物料代码", required=False)
+    c_stock = _col(header, "金鼎胜库存", "库存数量", "库存", required=False)
+    if diag is not None:
+        if c_pn is not None:
+            diag.fields["物料编码"] = norm_text(header[c_pn])
+        if c_stock is not None:
+            diag.fields["库存数量"] = norm_text(header[c_stock])
+        for biz, c in (("物料编码", c_pn), ("库存数量", c_stock)):
+            if c is None:
+                diag.missing.append(biz)
+
     out: Dict[str, float] = {}
-    for r in ws.iter_rows(min_row=2, max_row=min(ws.max_row, 500), max_col=4, values_only=True):
-        pn = norm_pn(r[0])
-        qty = r[2]
+    for r in rows[hi + 1:]:
+        pn = norm_pn(_get(r, c_pn))
+        qty = _get(r, c_stock)
         if pn and isinstance(qty, (int, float)):
             out[pn] = out.get(pn, 0.0) + float(qty)
-    wb.close()
+    if diag is not None:
+        diag.data_rows = len(out)
     return out
+
+
+# ---------------------------------------------------------------------------
+# 探测：导入时先看这文件到底是什么、字段对不对得上
+# ---------------------------------------------------------------------------
+PROBE_REQUIRED = {
+    "gmr": ["P/N"],
+    "fcst": ["PRODUCT ID", "KEY FIGURE"],
+    "orders": ["SKU", "数量"],
+    "undelivered": ["客户物料号"],
+    "stock": ["物料编码"],
+}
+
+
+def probe_file(path: str, kind: Optional[str] = None) -> Diag:
+    """打开文件探测类型与表头，供导入预览使用（不解析数据）。"""
+    d = Diag(path=path)
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    try:
+        sheets = wb.sheetnames
+        best = None
+        for k, req in PROBE_REQUIRED.items():
+            if kind and k != kind:
+                continue
+            for sname in sheets:
+                ws = wb[sname]
+                rows = _read_rows(ws, max_rows=12, max_col=30)
+                hi = _find_header(rows, req, scan=12)
+                if hi is not None:
+                    best = (k, sname, hi, rows[hi], ws)
+                    break
+            if best:
+                break
+        if not best:
+            d.kind = kind or ""
+            d.notes.append("无法从表头识别类型（可能是别的表格，或表头被改过）")
+            return d
+        k, sname, hi, header, ws = best
+        d.kind = k
+        d.sheet = sname
+        d.header_row = hi + 1
+        # 统计有效行数
+        cnt = 0
+        for r in ws.iter_rows(min_row=hi + 2, max_row=min(ws.max_row, 20000),
+                              max_col=5, values_only=True):
+            if any(v is not None for v in r):
+                cnt += 1
+        d.data_rows = cnt
+        d.fields = {str(h).strip(): "第 %d 列" % (i + 1)
+                    for i, h in enumerate(header) if h}
+    finally:
+        wb.close()
+    return d

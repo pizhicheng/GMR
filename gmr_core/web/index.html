@@ -709,6 +709,10 @@ function renderImport(d){
       <button class="btn line sm" id="btnChangeDir">更换目录</button>
       <span class="small muted">替换掉的旧文件会归档到该目录下的 <span class="mono">archive/</span></span>
     </div>
+    <div class="small muted" style="margin-top:2px">
+      版本 <span class="mono">v${esc(d.app_version || '?')}</span>
+      ${d.build_time ? `· 构建 <span class="mono">${esc(d.build_time)}</span>` : ''}
+    </div>
   </div></div></div>`;
 
   $('#pickAll').onclick = () => pick('');

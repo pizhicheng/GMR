@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
-from . import appconfig, winui
+from . import __version__, appconfig, build_time, winui
 from .engine import ComputeError, GmrResult, compute
 from .export_gmr import ExportReport, export_gmr, pick_gmr_sheet
 from .ingest import (KIND_LABEL, KIND_ORDER, Diag, IngestError, load_fcst,
@@ -459,6 +459,8 @@ class AppState:
             "override_count": ov_count,
             "has_overrides": bool(ov_count),
             "series_labels": SERIES_LABEL,
+            "app_version": __version__,
+            "build_time": build_time(),
         }
 
     # ---------------- 原始数据（导入的 5 类表） ----------------

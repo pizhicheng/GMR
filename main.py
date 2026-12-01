@@ -18,7 +18,7 @@ import sys
 import time
 import traceback
 
-from gmr_core import appconfig, winui
+from gmr_core import appconfig, version_line, winui
 
 LOG_NAME = "gmr-startup.log"
 DEFAULT_PORT = 8765
@@ -86,6 +86,11 @@ def _save_config(patch: dict) -> bool:
 
 def _writable(path: str) -> bool:
     return appconfig.writable(path)
+
+
+def _writable_detail(path: str):
+    """(是否可写, 原因)；原因会直接显示给用户。"""
+    return appconfig.writable_detail(path)
 
 
 def _has_excel(path: str) -> bool:
@@ -194,20 +199,27 @@ def _resolve_data_dir(args):
     chosen = _ask_directory(default)
     if chosen:
         path = os.path.abspath(os.path.expanduser(chosen))
-        if _writable(path):
+        ok_write, why = _writable_detail(path)
+        if ok_write:
             ok = _save_config({"data_dir": path})
             if ok:
                 return path, f"刚刚选择并已记住（{_config_path()}）", []
             return path, "刚刚选择的目录", [
                 "⚠ 这次已生效，但记不住（配置写不进去）。下次启动可用 --data 指定。"]
 
-        notes = [f"选择的目录不可写：{path}，已自动换一个"]
+        notes = [f"选择的目录不可写：{path}（{why or '未知原因'}）。"
+                 "如果是安全软件拦了 GMR.exe 的写入，把它加入白名单就能用这个目录。"]
     else:
-        notes = ["未选择目录，本次先用自动挑选的位置；下次启动仍会询问。"
-                 "想固定下来可双击『选择数据目录.bat』。"]
+        notes = ["未选择目录，本次自动挑一个可写位置。"]
 
+    # 选择失败 / 取消：自动挑一个，并且**记住它**。
+    # 不记住的话，用户每次启动都会被问一遍——这才是真正让人烦的地方。
     data, auto_notes = _pick_data_dir()
     notes.extend(auto_notes)
+    if _writable(data) and _save_config({"data_dir": data}):
+        notes.append(f"已自动使用并记住：{data}"
+                     "（要更换请点页面里的『更换目录』，或双击『选择数据目录.bat』）")
+        return data, "自动选择（已记住）", notes
     return data, "自动选择（未记住）", notes
 
 
@@ -247,8 +259,12 @@ def main(argv=None) -> None:
         pass
 
     args = _parse_args(list(sys.argv[1:] if argv is None else argv))
-    _log(f"start frozen={getattr(sys, 'frozen', False)} exe={sys.executable} "
-         f"cwd={os.getcwd()} argv={args} localappdata={os.environ.get('LOCALAPPDATA')}")
+    _log(f"start {version_line()} frozen={getattr(sys, 'frozen', False)} "
+         f"exe={sys.executable} cwd={os.getcwd()} argv={args} "
+         f"localappdata={os.environ.get('LOCALAPPDATA')}")
+    print("=" * 60)
+    print(f"GMR 供需管理工具 {version_line()}")
+    print("=" * 60)
 
     cfg_path = _config_path()
     cfg = _load_config()
@@ -265,9 +281,13 @@ def main(argv=None) -> None:
         print(f"! {n}")
         _log("WARN " + n)
 
-    if not _writable(data):
+    ok_data, why_data = _writable_detail(data)
+    print(f"数据目录：{data}（{source}）\n")
+    if not ok_data:
         tried = "\n".join(f"  - {c}" for c in _candidates())
-        _fail("找不到可写的数据目录。试过这些位置：\n" + tried
+        _fail(f"数据目录不可写：{data}\n原因：{why_data or '未知'}\n"
+              f"（当前用户：{os.environ.get('USERNAME')}）\n\n"
+              "自动尝试过的位置：\n" + tried
               + "\n\n请设置环境变量 GMR_DATA_DIR，或在弹窗里选一个可写目录。")
 
     port = _resolve_port(args.get("port", 0))

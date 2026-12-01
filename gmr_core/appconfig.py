@@ -14,7 +14,8 @@ import os
 import sys
 
 __all__ = ["config_path", "candidate_paths", "load", "save", "writable",
-           "get_data_dir", "set_data_dir", "get_port", "CONFIG_NAME"]
+           "writable_detail", "get_data_dir", "set_data_dir", "get_port",
+           "CONFIG_NAME"]
 
 CONFIG_NAME = "config.json"
 
@@ -42,17 +43,28 @@ def candidate_paths() -> list:
     return out
 
 
-def writable(path: str) -> bool:
-    """真的写一个探针文件：受控文件夹访问下 os.access 会误判。"""
+def writable_detail(path: str) -> tuple:
+    """返回 (是否可写, 失败原因)。失败原因直接给用户看，别只说"不可写"。"""
     try:
         os.makedirs(path, exist_ok=True)
-        probe = os.path.join(path, ".gmr-write-test")
+    except OSError as exc:
+        return False, f"建目录失败：{exc.strerror or exc}"
+    probe = os.path.join(path, ".gmr-write-test")
+    try:
         with open(probe, "w", encoding="utf-8") as fh:
             fh.write("ok")
+    except OSError as exc:
+        return False, f"写文件被拒绝：{exc.strerror or exc}"
+    try:
         os.remove(probe)
-        return True
     except OSError:
-        return False
+        pass
+    return True, ""
+
+
+def writable(path: str) -> bool:
+    """真的写一个探针文件：受控文件夹访问下 os.access 会误判。"""
+    return writable_detail(path)[0]
 
 
 def _read(path: str) -> dict:

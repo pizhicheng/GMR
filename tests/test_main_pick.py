@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """启动行为测试：数据目录选择/记忆、弹窗回退、端口冲突处理、页面内换目录。
 
 真实故障背景：
@@ -44,6 +44,17 @@ class TestWritable(unittest.TestCase):
         with open(f, "w", encoding="utf-8") as fh:
             fh.write("x")
         self.assertFalse(main._writable(f))
+
+    def test_writable_detail_gives_reason(self):
+        f = os.path.join(self.tmp, "also-a-file")
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        ok, why = appconfig.writable_detail(f)
+        self.assertFalse(ok)
+        self.assertTrue(why, "失败时要给出人能看懂的原因")
+        ok2, why2 = appconfig.writable_detail(os.path.join(self.tmp, "fine"))
+        self.assertTrue(ok2)
+        self.assertEqual(why2, "")
 
 
 class TestPickDataDir(unittest.TestCase):
@@ -213,7 +224,8 @@ class TestResolveDataDir(unittest.TestCase):
         self.assertEqual(d, os.path.abspath(target))
         self.assertEqual(main._load_config()["data_dir"], os.path.abspath(target))
 
-    def test_cancel_falls_back_without_saving(self):
+    def test_cancel_falls_back_and_remembers(self):
+        """取消选择 → 自动挑一个并记住，避免每次启动都问。"""
         target = os.path.join(self.tmp, "auto")
         with mock.patch.object(main, "_ask_directory", return_value=""), \
              mock.patch.object(main, "_writable", return_value=True), \
@@ -221,20 +233,25 @@ class TestResolveDataDir(unittest.TestCase):
             d, src, notes = main._resolve_data_dir({})
         self.assertEqual(d, target)
         self.assertIn("自动", src)
+        self.assertIn("记住", src)
         self.assertTrue(notes)
-        self.assertFalse(main._load_config().get("data_dir"),
-                         "取消时不应写 config，否则以后再也不会问")
+        self.assertEqual(main._load_config().get("data_dir"), target,
+                         "兜底目录也要记住，否则下次又问")
 
     def test_chosen_unwritable_falls_back(self):
         target = os.path.join(self.tmp, "auto2")
         bad = os.path.join(self.tmp, "bad")
         with mock.patch.object(main, "_ask_directory", return_value=bad), \
-             mock.patch.object(main, "_writable",
-                               side_effect=lambda p: os.path.abspath(p) != os.path.abspath(bad)), \
+             mock.patch.object(main, "_writable_detail",
+                               side_effect=lambda p: (os.path.abspath(p) != os.path.abspath(bad),
+                                                      "拒绝访问")), \
              mock.patch.object(main, "_pick_data_dir", return_value=(target, [])):
             d, _, notes = main._resolve_data_dir({})
         self.assertEqual(d, target)
         self.assertTrue(any("不可写" in n for n in notes), notes)
+        self.assertTrue(any("拒绝访问" in n for n in notes), notes)
+        self.assertEqual(main._load_config().get("data_dir"), target,
+                         "兜底目录要记住，否则下次还会问")
 
     def test_save_failure_is_reported(self):
         target = os.path.join(self.tmp, "keep")

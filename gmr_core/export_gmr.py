@@ -2,9 +2,11 @@
 
 策略（保真优先）：
     1. 复制上一周的 GMR 表作为模板（列宽、颜色、四行结构、公式全部保留）；
-    2. 把算出来的 Order / Intake / Supply / Shortage 写回对应行；
-    3. 更新 Stock / FO shortage / Open PO / Total shortage 四个汇总数；
-    4. 人工组（越南版）的行不覆盖 —— 那是业务手工填的。
+    2. 模板里已经是公式的单元格绝不写数字，原样保留并由 Excel 重算；
+       这覆盖 Shortage 周公式、FO/Open PO/Total 汇总公式，以及 A17/A18 的 Order 汇总公式；
+    3. 只在普通数值格里写回 Order / Intake / Supply / Shortage；
+    4. 更新 Stock / FO shortage / Open PO / Total shortage 四个汇总数（若非公式格）；
+    5. 人工组（越南版）的非 intake_only 行不覆盖 —— 那是业务手工填的。
 
 v1.1 修正：sheet 名、四个汇总列、周列、P/N 列、行标签列全部改成**按内容定位**。
 原来写死 `WK47 GMR` 与第 19–23 列，到第 48 周就会 KeyError。
@@ -25,6 +27,13 @@ from .week import WeekKey, parse_week
 __all__ = ["ExportReport", "export_gmr", "pick_gmr_sheet"]
 
 _LABELS = ("Order", "Intake", "Supply", "Shortage")
+
+
+def _is_formula(value) -> bool:
+    """判断模板单元格是不是公式。公式格在导出时一律保留，不写数值。"""
+    return isinstance(value, str) and value.lstrip().startswith("=")
+
+
 _SUMMARY_FIELDS = {
     "stock": ("STOCK", "库存"),
     "fo": ("FO SHORTAGE", "FO 缺", "FO缺"),
@@ -42,6 +51,7 @@ class ExportReport:
     skipped_manual: int = 0
     diffs: int = 0
     missing_weeks: int = 0
+    formulas_preserved: int = 0
     problems: List[str] = field(default_factory=list)
 
     def __iter__(self):          # 兼容旧调用：for msg in report
@@ -50,7 +60,9 @@ class ExportReport:
     def as_dict(self) -> dict:
         return {"out": self.out_path, "sheet": self.sheet, "written": self.written,
                 "skipped_manual": self.skipped_manual, "diffs": self.diffs,
-                "missing_weeks": self.missing_weeks, "problems": self.problems}
+                "missing_weeks": self.missing_weeks,
+                "formulas_preserved": self.formulas_preserved,
+                "problems": self.problems}
 
 
 def pick_gmr_sheet(wb, preferred: Optional[str] = None) -> Optional[str]:
@@ -232,26 +244,47 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                     c = cols.get(w)
                     if not c:
                         continue
-                    old = ws.cell(row=rr, column=c).value
+                    cell = ws.cell(row=rr, column=c)
+                    # 模板里是公式就保留公式（例如 Shortage 滚动公式、
+                    # 国内 A17/A18 的 Order 规格汇总公式），让 Excel 按当前 GMR 口径重算。
+                    if _is_formula(cell.value):
+                        rep.formulas_preserved += 1
+                        continue
+                    old = cell.value
                     if isinstance(old, (int, float)) and abs(old - qty) > 0.5:
                         rep.diffs += 1
                     elif old in (None, "") and qty:
                         rep.diffs += 1
                     # 保留实际计算值，不四舍五入；0 写空保持 template 观感。
-                    ws.cell(row=rr, column=c).value = qty if qty else None
+                    cell.value = qty if qty else None
 
             for key, val in (("stock", plan.stock), ("fo", plan.fo_shortage),
                              ("openpo", plan.open_po), ("total", plan.total_shortage)):
                 c = summary.get(key)
-                if c:
-                    ws.cell(row=r, column=c).value = float(val)
+                if not c:
+                    continue
+                cell = ws.cell(row=r, column=c)
+                # FO / Open PO / Total（以及部分 Stock）在真实 GMR 里是公式，
+                # 保留公式由 Excel 基于本周写回的数据重算，不再用数字覆盖。
+                if _is_formula(cell.value):
+                    rep.formulas_preserved += 1
+                    continue
+                cell.value = float(val)
             rep.written += 1
 
+        # 让 Excel 打开导出文件时按保留下来的公式重新计算全部单元格。
+        try:
+            wb.calculation.fullCalcOnLoad = True
+            wb.calculation.forceFullCalc = True
+            wb.calculation.calcMode = "auto"
+        except Exception:
+            pass
         wb.save(out_path)
     finally:
         wb.close()
 
     rep.problems.append(
         f"已写入 {rep.written} 组物料，跳过人工组 {rep.skipped_manual} 组，"
+        f"保留模板公式 {rep.formulas_preserved} 格，"
         f"与模板原值不同的格数 {rep.diffs}（自动值与人工维护值有差异属预期，需人工确认）")
     return rep

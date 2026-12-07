@@ -305,6 +305,37 @@ class TestExport(Base):
         self.assertEqual(ws.cell(row=2, column=8).value, 1, "TOTAL USAGE 不应被覆盖")
         wb.close()
 
+    def test_export_preserves_template_formulas(self):
+        """导出必须以当前 GMR 表为准：模板里是公式的格不能被数字覆盖。"""
+        template = os.path.join(self.tmp, "tpl_formula.xlsx")
+        shutil.copyfile(self.paths["gmr"], template)
+        wb = openpyxl.load_workbook(template)
+        ws = wb.active
+        ws.title = "WK47 GMR"
+        formulas = {
+            (2, 20): "=S2-SUM(X2:AA2)",                         # FO
+            (2, 21): "=SUM(X4:AA4)",                            # Open PO
+            (2, 22): "=S2+U2-SUM(X2:AA2)-SUM(X3:AA3)",          # Total
+            (2, 24): "=X10+X11",                                # 控制器式 Order 汇总
+            (5, 24): "=$S2+SUM($X4:X4)-SUM($X2:W2)-SUM($X3:X3)",  # Shortage 滚动
+        }
+        for (r, c), f in formulas.items():
+            ws.cell(row=r, column=c).value = f
+        wb.save(template)
+        wb.close()
+
+        out = os.path.join(self.tmp, "out_formula.xlsx")
+        rep = export_gmr(self.result, template, out)
+        self.assertEqual(rep.formulas_preserved, len(formulas))
+
+        wb = openpyxl.load_workbook(out)
+        ws = wb["WK47 GMR"]
+        for (r, c), f in formulas.items():
+            self.assertEqual(ws.cell(row=r, column=c).value, f)
+        self.assertTrue(wb.calculation.fullCalcOnLoad)
+        self.assertTrue(wb.calculation.forceFullCalc)
+        wb.close()
+
     def test_export_other_week_sheet_does_not_crash(self):
         """回归：旧版写死 sheet='WK47 GMR'，换一周直接 KeyError。"""
         rep, out = self._export("WK48 GMR")

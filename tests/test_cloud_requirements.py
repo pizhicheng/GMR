@@ -71,6 +71,15 @@ class TestControllerAggregation(unittest.TestCase):
         self.assertEqual(domestic.order[W47], 30.0)
         self.assertIn("控制器汇总", domestic.calc["order"])
         self.assertIn("控制器汇总", domestic.calc["intake"])
+        # 悬停时除了口径，还要能看到命中的源数据与数量。
+        order_src = " ".join(domestic.source["order"][W47.iso()])
+        intake_src = " ".join(domestic.source["intake"][W47.iso()])
+        self.assertIn("929004610401", order_src)
+        self.assertIn("数量 10", order_src)
+        self.assertIn("929004610402", order_src)
+        self.assertIn("数量 20", order_src)
+        self.assertIn("Unconstr Snapshot 100", intake_src)
+        self.assertIn("Unconstr Snapshot 200", intake_src)
 
         vietnam = by_key["vietnam"][0]
         self.assertTrue(vietnam.manual)
@@ -81,6 +90,12 @@ class TestControllerAggregation(unittest.TestCase):
         self.assertIn("929004610401", vietnam.calc["intake"])
         self.assertIn("保留 GMR 表 Order 原值", vietnam.calc["order"])
         self.assertIn("手工填写", vietnam.calc["stock"])
+        self.assertIn("929004610401", " ".join(vietnam.source["intake"][W47.iso()]))
+        self.assertIn("500", " ".join(vietnam.source["stock"][""]))
+        gap_src = " ".join(vietnam.source["shortage"][W47.iso()])
+        self.assertIn("库存 500", gap_src)
+        self.assertIn("累计 Intake 100", gap_src)
+        self.assertIn("400", gap_src)
 
 
 if __name__ == "__main__":

@@ -464,11 +464,13 @@ const CALC_DEFAULT = {
 function valueTip(m, series, iso, value, ovs, old){
   const how = (m && m.calc && m.calc[series]) || CALC_DEFAULT[series] || '';
   const head = iso ? `${iso}：${num(value)}` : `当前值：${num(value)}`;
+  const src = (m && m.source && m.source[series] && m.source[series][iso || '']) || [];
+  const srcText = src.length ? `\n源数据：\n${src.map(x => '· ' + x).join('\n')}` : '';
   const changed = ovs && ovs.has(series + '|' + (iso || ''));
   const adj = changed
     ? `\n人工调整：${num(old)} → ${num(value)}（原因见『问题 / 记录』）`
     : '';
-  return `${head}\n计算方式：${how}${adj}`;
+  return `${head}\n计算方式：${how}${srcText}${adj}`;
 }
 
 function toast(msg, kind, hint, ms){

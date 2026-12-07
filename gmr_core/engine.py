@@ -59,6 +59,8 @@ class MaterialPlan:
     overridden: set = field(default_factory=set)
     # 各数值的计算口径说明，供界面悬停展示；由 compute() 按实际规则填充
     calc: Dict[str, str] = field(default_factory=dict)
+    # 源数据明细：{series: {week_iso 或 "": [展示行]}}，悬停时和 calc 一起显示
+    source: Dict[str, Dict[str, List[str]]] = field(default_factory=dict)
 
     # ---- 派生洞察（给界面用，减少人工找） ----
     @property
@@ -120,6 +122,168 @@ def _rate_for(nc: str, m: Material, fcst: FcstBook) -> float:
     if rate is None or rate <= 0:
         rate = m.usage if m.usage and m.usage > 0 else 1.0
     return float(rate)
+
+
+def _num(v) -> str:
+    try:
+        return f"{float(v):g}"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def _limit(lines: List[str], cap: int = 6) -> List[str]:
+    lines = [x for x in lines if x]
+    if len(lines) <= cap:
+        return lines
+    return lines[:cap] + [f"…另有 {len(lines) - cap} 条"]
+
+
+def _build_sources(
+    plan: MaterialPlan,
+    weeks: List[WeekKey],
+    window: List[WeekKey],
+    *,
+    pn: str,
+    order_by_nc: Dict[str, Dict[WeekKey, float]],
+    intake_by_nc: Dict[str, Dict[WeekKey, float]],
+    supply_by_pn: Dict[str, Dict[WeekKey, float]],
+    order_detail: Dict[tuple, List[tuple]],
+    supply_detail: Dict[tuple, List[tuple]],
+    rate_of,
+    ncs: List[str],
+    manual_mode: str = "",
+    manual_order: Optional[Dict[WeekKey, float]] = None,
+    manual_supply: Optional[Dict[WeekKey, float]] = None,
+    manual_stock: Optional[float] = None,
+    intake_nc: str = "",
+    note: str = "",
+):
+    """按本周真实命中的源单/数量生成悬停用的源数据明细。"""
+    src: Dict[str, Dict[str, List[str]]] = {
+        k: {} for k in ("stock", "order", "intake", "supply",
+                        "fo", "openpo", "total", "shortage")
+    }
+    prefix = f"{note}；" if note else ""
+
+    if manual_mode == "full":
+        src["stock"][""] = ["人工维护组：数值来自 GMR 表或人工调整，程序不覆盖"]
+        for w in weeks:
+            src["order"][w.iso()] = ["人工维护组：程序不覆盖"]
+            src["intake"][w.iso()] = ["人工维护组：程序不覆盖"]
+            src["supply"][w.iso()] = ["人工维护组：程序不覆盖"]
+    elif manual_mode == "intake_only":
+        src["stock"][""] = (
+            [f"GMR 表 Stock 手工值：{_num(manual_stock)}；程序不覆盖"]
+            if manual_stock is not None
+            else ["GMR 表 Stock 未填写，按 0 计算；程序不覆盖"]
+        )
+        for w in weeks:
+            iso = w.iso()
+            ov = (manual_order or {}).get(w)
+            sv = (manual_supply or {}).get(w)
+            src["order"][iso] = (
+                [f"GMR 表 Order 手工值：{_num(ov)}；程序不覆盖"]
+                if ov is not None else ["GMR 表 Order 本周为空；程序不覆盖"]
+            )
+            src["supply"][iso] = (
+                [f"GMR 表 Supply 手工值：{_num(sv)}；程序不覆盖"]
+                if sv is not None else ["GMR 表 Supply 本周为空；程序不覆盖"]
+            )
+            if intake_nc:
+                qty = intake_by_nc.get(intake_nc, {}).get(w, 0.0)
+                rate = rate_of(intake_nc)
+                src["intake"][iso] = [
+                    f"FCST 12NC {intake_nc}：Unconstr Snapshot {_num(qty)}"
+                    f" × 用量 {_num(rate)} = {_num(plan.intake.get(w, 0))}"
+                ]
+            else:
+                src["intake"][iso] = ["越南人工组：未配置 Intake 来源 12NC"]
+    else:
+        src["stock"][""] = [
+            f"每周物料盘算：P/N {pn} 金鼎胜库存数量 {_num(plan.stock)}"
+        ]
+        for w in weeks:
+            iso = w.iso()
+            order_lines: List[str] = []
+            for nc in ncs:
+                details = order_detail.get((nc, w), [])
+                rate = rate_of(nc)
+                if details:
+                    for qty, desc in details[:3]:
+                        order_lines.append(
+                            f"{prefix}833 12NC {nc}：{desc} 数量 {_num(qty)}"
+                            f" × 用量 {_num(rate)} = {_num(qty * rate)}"
+                        )
+                    if len(details) > 3:
+                        order_lines.append(f"833 12NC {nc}：另有 {len(details) - 3} 行")
+                else:
+                    qty = order_by_nc.get(nc, {}).get(w, 0.0)
+                    if qty:
+                        order_lines.append(
+                            f"{prefix}833 12NC {nc}：数量 {_num(qty)}"
+                            f" × 用量 {_num(rate)} = {_num(qty * rate)}"
+                        )
+            src["order"][iso] = _limit(order_lines) or [
+                "本周无计入的 833 订单（ok / 无交期 / 窗口外已排除）"
+            ]
+
+            intake_lines: List[str] = []
+            for nc in ncs:
+                qty = intake_by_nc.get(nc, {}).get(w, 0.0)
+                if qty:
+                    rate = rate_of(nc)
+                    intake_lines.append(
+                        f"{prefix}FCST 12NC {nc}：Unconstr Snapshot {_num(qty)}"
+                        f" × 用量 {_num(rate)} = {_num(qty * rate)}"
+                    )
+            src["intake"][iso] = _limit(intake_lines) or ["本周 FCST 无数量"]
+
+            supply_lines: List[str] = []
+            details = supply_detail.get((pn, w), [])
+            if details:
+                for qty, so, po, eta_raw in details[:4]:
+                    supply_lines.append(
+                        f"未交货订单 {so or '-'} / PO {po or '-'}："
+                        f"到货 {eta_raw or w.gmr()} 数量 {_num(qty)}"
+                    )
+                if len(details) > 4:
+                    supply_lines.append(f"另有 {len(details) - 4} 行未交货订单")
+            else:
+                qty = supply_by_pn.get(pn, {}).get(w, 0.0)
+                if qty:
+                    supply_lines.append(
+                        f"未交货订单：P/N {pn} 到货 {w.gmr()} 合计 {_num(qty)}"
+                    )
+            src["supply"][iso] = _limit(supply_lines) or [
+                "本周无到货（『处理中』等无法解析日期的行不落周并告警）"
+            ]
+
+    order_sum = sum(plan.order.get(w, 0.0) for w in window)
+    intake_sum = sum(plan.intake.get(w, 0.0) for w in window)
+    supply_sum = sum(plan.supply.get(w, 0.0) for w in window)
+    src["fo"][""] = [
+        f"库存 {_num(plan.stock)} − 窗口 Order 合计 {_num(order_sum)}"
+        f" = {_num(plan.fo_shortage)}"
+    ]
+    src["openpo"][""] = [
+        f"窗口 Supply 合计 {_num(supply_sum)} = {_num(plan.open_po)}"
+    ]
+    src["total"][""] = [
+        f"库存 {_num(plan.stock)} + Open PO {_num(plan.open_po)}"
+        f" − Order {_num(order_sum)} − Intake {_num(intake_sum)}"
+        f" = {_num(plan.total_shortage)}"
+    ]
+    cum_o = cum_i = cum_s = 0.0
+    for w in weeks:
+        cum_s += plan.supply.get(w, 0.0)
+        cum_o += plan.order.get(w, 0.0)
+        cum_i += plan.intake.get(w, 0.0)
+        src["shortage"][w.iso()] = [
+            f"库存 {_num(plan.stock)} + 累计 Supply {_num(cum_s)}"
+            f" − 累计 Order {_num(cum_o)} − 累计 Intake {_num(cum_i)}"
+            f" = {_num(plan.shortage.get(w, 0.0))}"
+        ]
+    plan.source = src
 
 
 def _controller_aggregates(
@@ -233,6 +397,7 @@ def compute(
 
     # ---- Order / Intake 按 12NC 预聚合 ----
     order_by_nc: Dict[str, Dict[WeekKey, float]] = {}
+    order_detail: Dict[tuple, List[tuple]] = {}
     dropped_no_week = dropped_out = 0
     dropped_qty = 0.0
     shipped_ok = 0
@@ -251,6 +416,10 @@ def compute(
             continue
         d = order_by_nc.setdefault(o.id12nc, {})
         d[w] = d.get(w, 0.0) + o.qty
+        desc = (f"PO {o.po or '-'} / 客户PO {o.customer_po or '-'}"
+                f" / 状态 {o.status_raw or '-'}"
+                f"，要求入库 {o.req_week.gmr()}→计 {w.gmr()}")
+        order_detail.setdefault((o.id12nc, w), []).append((o.qty, desc))
     if shipped_ok:
         bag.add("info", "833 订单表",
                 f"{shipped_ok} 行交货优先级为 ok 的订单已出货，未计入 Order",
@@ -274,6 +443,7 @@ def compute(
     controller_agg = _controller_aggregates(materials, fcst, order_by_nc, intake_by_nc)
 
     supply_by_pn: Dict[str, Dict[WeekKey, float]] = {}
+    supply_detail: Dict[tuple, List[tuple]] = {}
     supply_no_eta = 0
     for u in undelivered:
         if u.eta_week is None:
@@ -283,6 +453,9 @@ def compute(
             continue
         d = supply_by_pn.setdefault(u.pn, {})
         d[u.eta_week] = d.get(u.eta_week, 0.0) + u.qty
+        supply_detail.setdefault((u.pn, u.eta_week), []).append(
+            (u.qty, u.so_no, u.po, u.eta_raw)
+        )
     if supply_no_eta:
         bag.add("warn", "未交货订单",
                 f"{supply_no_eta} 行来料没有可用到货日期，未计入 Supply",
@@ -329,13 +502,33 @@ def compute(
                 if mine:
                     _apply_overrides(plan, mine, weeks_set, parse_week)
                 _finalize_plan(plan, weeks, window, current_week)
+                _build_sources(
+                    plan, weeks, window, pn=m.pn,
+                    order_by_nc=order_by_nc, intake_by_nc=intake_by_nc,
+                    supply_by_pn=supply_by_pn, order_detail=order_detail,
+                    supply_detail=supply_detail,
+                    rate_of=lambda x: _rate_for(x, m, fcst),
+                    ncs=[nc] if nc else [], manual_mode="intake_only",
+                    manual_order=m.manual_order, manual_supply=m.manual_supply,
+                    manual_stock=manual_stock, intake_nc=nc or "",
+                )
             else:
                 plan.calc = {k: "人工维护组：程序不覆盖，数值来自 GMR 表或人工调整"
                              for k in ("stock", "order", "intake", "supply")}
+                _build_sources(
+                    plan, weeks, window, pn=m.pn,
+                    order_by_nc=order_by_nc, intake_by_nc=intake_by_nc,
+                    supply_by_pn=supply_by_pn, order_detail=order_detail,
+                    supply_detail=supply_detail,
+                    rate_of=lambda x: _rate_for(x, m, fcst),
+                    ncs=[], manual_mode="full",
+                )
             result.plans.append(plan)
             continue
 
         conv = _usage_of(m, fcst)
+        src_ncs = list(m.id12ncs)
+        ctrl_note = ""
         plan.calc = {
             "stock": "取每周物料盘算的本周库存（金鼎胜库存数量），可人工调整",
             "order": "833 订单按『要求入库交期』整体提前一周 × 用量；交货优先级 ok 的行不计入",
@@ -364,6 +557,8 @@ def compute(
                 where = "国内 A17" if grp.production == "domestic" else "室外 A18"
                 suffix = (f"（{len(grp.specs)} 类电源规格、{len(ncs)} 个 12NC）"
                           if ncs else "")
+                src_ncs = list(ncs) if ncs else list(m.id12ncs)
+                ctrl_note = f"{where}控制器汇总{suffix}"
                 plan.calc["order"] = (
                     f"{where}控制器汇总{suffix}：各 12NC 的 833 订单提前一周 × 用量后求和；ok 不计入")
                 plan.calc["intake"] = (
@@ -378,6 +573,14 @@ def compute(
         if mine:
             _apply_overrides(plan, mine, weeks_set, parse_week)
         _finalize_plan(plan, weeks, window, current_week)
+        _build_sources(
+            plan, weeks, window, pn=m.pn,
+            order_by_nc=order_by_nc, intake_by_nc=intake_by_nc,
+            supply_by_pn=supply_by_pn, order_detail=order_detail,
+            supply_detail=supply_detail,
+            rate_of=lambda x: _rate_for(x, m, fcst),
+            ncs=src_ncs, note=ctrl_note,
+        )
 
         result.plans.append(plan)
 

@@ -24,7 +24,7 @@ from .normalize import (model_family, norm_12nc, norm_date, norm_pn,
                         norm_region, norm_text, split_12nc_cell, split_pns,
                         to_number)
 from .problems import Problem, ProblemBag
-from .rules import match_manual_rule
+from .rules import INTAKE_EXTRAS, match_intake_extra, match_manual_rule
 from .week import WeekKey, parse_week
 
 __all__ = [
@@ -281,6 +281,9 @@ class FcstBook:
     weeks: List[WeekKey] = field(default_factory=list)
     desc: Dict[str, str] = field(default_factory=dict)
     warnings: List[Problem] = field(default_factory=list)
+    # 按规则名 → 12NC → 周 → 原始数量（未乘用量），供 engine 叠加到指定物料 Intake
+    extras: Dict[str, Dict[str, Dict[WeekKey, float]]] = field(default_factory=dict)
+    extra_desc: Dict[str, Dict[str, str]] = field(default_factory=dict)
 
     @property
     def last_week(self) -> Optional[WeekKey]:
@@ -514,6 +517,9 @@ _FCST_FIELDS = {
     "品名": ("PRODUCT DESCRIPTION",),
     "单位换算": ("BASE UOM TO PCE", "UOM TO PCE"),
     "指标": ("KEY FIGURE",),
+    # 真实 WK2649 文件的列头是带连字符的写法；旧样本可能没有这一列。
+    "AG ID 名称": ("AG ID - NAME (RS)", "AG ID NAME (RS)", "AG ID-NAME (RS)",
+                   "AG ID NAME", "AG ID - NAME"),
 }
 
 
@@ -577,6 +583,14 @@ def load_fcst(path: str, sheet: Optional[str] = None,
             raise IngestError(f"{name}：缺少必需列「{biz}」",
                               hint="客户预测必须有 Product ID 与 Key Figure 两列")
 
+    ag_col = ci.get("AG ID 名称")
+    extras_hit = {r.name or "extra": 0 for r in INTAKE_EXTRAS}
+    if INTAKE_EXTRAS and ag_col is None:
+        bag.add("warn", name,
+                "客户预测缺少「AG ID - Name (RS)」列，额外 Intake（如 CN）未计入",
+                sheet=title,
+                hint="确认导出的 FCST 是否含该列；兼容写法：AG ID - Name (RS) / AG ID Name (RS)")
+
     week_cols = [(w, j) for j, h in enumerate(header) if (w := parse_week(h))]
     if not week_cols:
         raise IngestError(f"{name}：表头里没有可识别的周列",
@@ -598,6 +612,11 @@ def load_fcst(path: str, sheet: Optional[str] = None,
         desc = norm_text(_get(r, ci["品名"]))
         if desc:
             book.desc.setdefault(nc, desc)
+        ag = norm_text(_get(r, ag_col)) if ag_col is not None else ""
+        extra_rule = match_intake_extra(ag, desc, kf)
+        extra_key = extra_rule.name or "extra" if extra_rule else ""
+        if extra_rule:
+            extras_hit[extra_key] = extras_hit.get(extra_key, 0) + 1
         conv = to_number(_get(r, ci["单位换算"]))
         if conv is None or conv <= 0:
             if _get(r, ci["单位换算"]) not in (None, ""):
@@ -621,7 +640,21 @@ def load_fcst(path: str, sheet: Optional[str] = None,
             if num:
                 series[w] = series.get(w, 0.0) + num
                 numeric_cells += 1
+                if extra_rule:
+                    extra = book.extras.setdefault(extra_key, {}).setdefault(nc, {})
+                    extra[w] = extra.get(w, 0.0) + num
+                    book.extra_desc.setdefault(extra_key, {}).setdefault(nc, desc)
         n += 1
+
+    if ag_col is not None:
+        for rule in INTAKE_EXTRAS:
+            key = rule.name or "extra"
+            if not extras_hit.get(key):
+                bag.add("warn", name,
+                        f"额外 Intake 规则「{key}」没有命中任何行"
+                        f"（AG ID={rule.ag_id_name}，Description 含 {rule.description_contains}）",
+                        sheet=title,
+                        hint="检查 FCST 的 AG ID 列与产品描述是否变化；本周该来源按 0 处理")
 
     if dirty:
         # 同类脏值只报前 20 条，避免刷屏

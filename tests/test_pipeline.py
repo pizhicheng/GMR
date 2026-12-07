@@ -371,8 +371,9 @@ class TestExport(Base):
         wb = openpyxl.load_workbook(out)
         ws = wb["WK47 GMR"]
         self.assertEqual(ws.cell(row=4, column=25).value, 250)
+        # 2026-12-04 二次确认：Order/Supply 的 0 留空（旧值仍须被覆盖）。
         self.assertIsNone(ws.cell(row=4, column=26).value,
-                          "本周无计算的周必须清空模板旧值")
+                          "Supply 本周无值必须留空，不能残留模板旧值")
         # 渠道不同：人工组的 Order/Supply 保留模板手工值，不受清理影响。
         self.assertIsNone(ws.cell(row=12, column=24).value)
         wb.close()

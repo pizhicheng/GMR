@@ -109,6 +109,21 @@ controller_groups:
       - "IP44美规30WUL+CUL"
 
 # ---------------------------------------------------------------------------
+# 5c. 额外 Intake 来源（2026-12-04 客户确认）
+#     国内 A17 的 Intake 除电源规格汇总外，还要加上客户预测里
+#     AG ID - Name (RS)=1045 Flux RGBWWIC SL 且 Product Description 含 CN 的行。
+#     列名在真实文件里写作「AG ID - Name (RS)」（带连字符），程序同时兼容无连字符写法。
+# ---------------------------------------------------------------------------
+intake_extras:
+  - name: "cn_intake"
+    target_pn: "YYDF-000000-000A17"
+    production: domestic
+    key_figure: "Vendor Intake Plan - Unconstr - Snapshot"
+    ag_id_name: "1045 Flux RGBWWIC SL"
+    description_contains: "CN"
+    apply_usage: true
+
+# ---------------------------------------------------------------------------
 # 6. 电源规格归类（14 组，已用 44 个 12NC 校验，42 个吻合）
 #    优先级：12NC 映射表 > 型号+地区规则 > 异常清单（人工确认）
 # ---------------------------------------------------------------------------

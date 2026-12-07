@@ -27,8 +27,8 @@ from .classify import Unmatched, audit_coverage
 from .ingest import (FcstBook, Material, OrderLine, UndeliveredLine,
                      KF_UNCONSTR)
 from .problems import Problem, ProblemBag
-from .rules import (CONTROLLER_GROUPS, MANUAL_GROUPS, match_manual_rule,
-                    spec_key)
+from .rules import (CONTROLLER_GROUPS, INTAKE_EXTRAS, MANUAL_GROUPS,
+                    match_manual_rule, spec_key)
 from .week import WeekKey, parse_week
 
 __all__ = ["ComputeError", "MaterialPlan", "GmrResult", "compute", "MANUAL_RULE"]
@@ -341,11 +341,12 @@ def _finalize_plan(plan: MaterialPlan, weeks: List[WeekKey],
         run -= plan.intake.get(w, 0.0)
         plan.shortage[w] = run
 
-    plan.fo_shortage = plan.stock - sum(
-        q for w, q in plan.order.items() if w >= current_week)
-    plan.open_po = sum(plan.supply.get(w, 0.0) for w in window)
+    # 2026-12-04 客户确认：三个汇总都按表格首周→末周计算，
+    # 每周做表时随周列自动滚动；当前周不再影响这三个数。
+    plan.fo_shortage = plan.stock - sum(plan.order.get(w, 0.0) for w in weeks)
+    plan.open_po = sum(plan.supply.get(w, 0.0) for w in weeks)
     plan.total_shortage = (plan.stock + plan.open_po) - sum(
-        plan.order.get(w, 0.0) + plan.intake.get(w, 0.0) for w in window)
+        plan.order.get(w, 0.0) + plan.intake.get(w, 0.0) for w in weeks)
 
 
 def _apply_overrides(plan: MaterialPlan, overrides: List[dict],
@@ -400,10 +401,6 @@ def compute(
                 f"已改用最近的 {nearest.gmr()}",
                 hint="在顶部切换当前周，或确认 GMR 表的周列是否缺了这一周")
         current_week = nearest
-
-    forecast_end = fcst.last_week or weeks[-1]
-    if forecast_end not in weeks:
-        forecast_end = weeks[-1]
 
     orders = list(orders)
     undelivered = list(undelivered)
@@ -497,10 +494,12 @@ def compute(
 
     result = GmrResult(weeks=weeks, current_week=current_week)
 
-    window = [w for w in weeks if current_week <= w <= forecast_end]
+    # 汇总指标与悬停说明都按整张表的周列区间（首周→末周）计算。
+    window = weeks
     weeks_set = set(weeks)
     manual_count = 0
     partial_count = 0
+    extras_used: set = set()
 
     ov_by_key: Dict[str, List[dict]] = {}
     for ov in overrides or []:
@@ -612,6 +611,37 @@ def compute(
                     f"{where}控制器汇总{suffix}：各 12NC 的 FCST Unconstr Snapshot × 用量后求和")
                 break
 
+        # FCST 额外 Intake（如国内 A17 的 CN 灯带）：按 AG ID / Description 筛出的行，
+        # 乘用量后按周叠加到控制器汇总之上；不改动 Order/Supply/Stock。
+        extra_detail: Dict[WeekKey, List[str]] = {}
+        for rule in INTAKE_EXTRAS:
+            if not rule.applies_to(m.pn, m.production):
+                continue
+            key = rule.name or "extra"
+            by_12nc = fcst.extras.get(key, {})
+            desc_of = fcst.extra_desc.get(key, {})
+            used = False
+            for nc, by_week in by_12nc.items():
+                rate = 1.0
+                if rule.apply_usage:
+                    rate = _rate_for(nc, m, fcst)
+                desc = desc_of.get(nc, "")
+                for w, qty in by_week.items():
+                    if w not in weeks_set:
+                        continue
+                    term = qty * rate
+                    plan.intake[w] = plan.intake.get(w, 0.0) + term
+                    plan.terms["intake"].setdefault(w, []).append(term)
+                    extra_detail.setdefault(w, []).append(
+                        f"{key} 12NC {nc}：{desc} Snapshot {_num(qty)}"
+                        f" × 用量 {_num(rate)} = {_num(term)}")
+                    used = True
+            if used:
+                extras_used.add(key)
+                plan.calc["intake"] += (
+                    f"；另加 {key} 来源（AG ID {rule.ag_id_name}，"
+                    f"Description 含 {rule.description_contains}）× 用量")
+
         for w, qty in supply_by_pn.get(m.pn, {}).items():
             plan.supply[w] = plan.supply.get(w, 0.0) + qty
             plan.terms["supply"].setdefault(w, []).append(float(qty))
@@ -629,8 +659,21 @@ def compute(
             rate_of=lambda x: _rate_for(x, m, fcst),
             ncs=src_ncs, note=ctrl_note,
         )
+        for w, lines in extra_detail.items():
+            iso = w.iso()
+            merged = plan.source["intake"].get(iso, []) + lines
+            plan.source["intake"][iso] = _limit(merged)
 
         result.plans.append(plan)
+
+    for rule in INTAKE_EXTRAS:
+        key = rule.name or "extra"
+        if fcst.extras.get(key) and key not in extras_used:
+            bag.add("warn", "计算",
+                    f"额外 Intake 规则「{key}」未应用到任何物料"
+                    f"（目标 P/N {rule.target_pn or '未配置'}）",
+                    hint="检查规则里的 target_pn / production 是否与 GMR 表一致，"
+                         "或客户预测是否命中该筛选条件")
 
     if partial_count:
         bag.add("info", "计算",

@@ -18,7 +18,8 @@ from typing import List, Optional, Tuple
 
 __all__ = [
     "MANUAL_GROUPS", "MANUAL_RULES", "ManualRule", "CONTROLLER_GROUPS",
-    "ControllerGroup", "match_manual_rule", "spec_key",
+    "ControllerGroup", "INTAKE_EXTRAS", "IntakeExtraRule",
+    "match_manual_rule", "match_intake_extra", "spec_key",
     "load_manual_groups", "load_rules", "RULES_PATH", "WINDOW_MODE",
 ]
 
@@ -62,6 +63,40 @@ class ControllerGroup:
     intake_from_12nc: str = ""
 
 
+@dataclass(frozen=True)
+class IntakeExtraRule:
+    """FCST 里按 AG ID / Product Description 额外筛选出来、并入某物料 Intake 的需求。
+
+    典型场景：国内 A17 的 Intake 除了电源规格汇总，还要加上 CN 延展灯带的数量。
+    key_figure 用归一后的名字比较，因此配置写不带 (N) 的名字也能命中。
+    """
+    name: str = ""
+    target_pn: str = ""
+    production: str = ""          # domestic / vietnam / 空表示不限
+    key_figure: str = ""
+    ag_id_name: str = ""
+    description_contains: str = ""
+    apply_usage: bool = True
+
+    def matches(self, ag_id: str, description: str, key_figure: str = "") -> bool:
+        if self.ag_id_name and spec_key(ag_id) != spec_key(self.ag_id_name):
+            return False
+        if self.description_contains and (
+                spec_key(self.description_contains) not in spec_key(description)):
+            return False
+        if self.key_figure and key_figure and (
+                _kf_key(self.key_figure) != _kf_key(key_figure)):
+            return False
+        return True
+
+    def applies_to(self, pn: str, production: str = "") -> bool:
+        if self.target_pn and str(pn or "").upper() != self.target_pn.upper():
+            return False
+        if self.production and self.production != production:
+            return False
+        return True
+
+
 # (P/N, PH-12NC, Description 关键字, Intake 12NC, mode)
 _MANUAL_DEFAULT: List[ManualRule] = [
     ManualRule("OB-40962400-06", "442296444861", "Vietnam", "929004610401", "intake_only"),
@@ -86,6 +121,19 @@ _CONTROLLER_DEFAULT: List[ControllerGroup] = [
     ),
 ]
 
+# FCST 额外 Intake 来源（客户 2026-12-04 确认）
+_INTAKE_EXTRA_DEFAULT: List[IntakeExtraRule] = [
+    IntakeExtraRule(
+        name="cn_intake",
+        target_pn="YYDF-000000-000A17",
+        production="domestic",
+        key_figure="Vendor Intake Plan - Unconstr - Snapshot",
+        ag_id_name="1045 Flux RGBWWIC SL",
+        description_contains="CN",
+        apply_usage=True,
+    ),
+]
+
 WINDOW_MODE = "rolling"          # 窗口按当前周滚动
 
 
@@ -103,6 +151,7 @@ def _candidate_paths() -> List[str]:
 RULES_PATH: Optional[str] = None
 MANUAL_RULES: List[ManualRule] = list(_MANUAL_DEFAULT)
 CONTROLLER_GROUPS: List[ControllerGroup] = list(_CONTROLLER_DEFAULT)
+INTAKE_EXTRAS: List[IntakeExtraRule] = list(_INTAKE_EXTRA_DEFAULT)
 
 
 def spec_key(value: str) -> str:
@@ -111,6 +160,12 @@ def spec_key(value: str) -> str:
     for ch in (" ", "\u3000", "-", "_", "/", "，", ",", "（", "）", "(", ")"):
         s = s.replace(ch, "")
     return s
+
+
+def _kf_key(value: str) -> str:
+    """Key Figure 归一：允许配置写不带 (N) 的名字，也允许真实文件带 (N)。"""
+    s = spec_key(value)
+    return s[:-1] if s.endswith("N") else s
 
 
 def _load_yaml_dict(path: str) -> Optional[dict]:
@@ -127,8 +182,8 @@ def _load_yaml_dict(path: str) -> Optional[dict]:
 
 
 def load_rules(path: Optional[str] = None) -> None:
-    """读取 yaml 中的人工组与控制器规格组；失败则保留内置默认值。"""
-    global RULES_PATH, MANUAL_RULES, CONTROLLER_GROUPS
+    """读取 yaml 中的人工组、控制器规格组与额外 Intake 规则；失败则保留内置默认值。"""
+    global RULES_PATH, MANUAL_RULES, CONTROLLER_GROUPS, INTAKE_EXTRAS
     paths = [path] if path else _candidate_paths()
     for p in paths:
         if not p or not os.path.exists(p):
@@ -167,7 +222,25 @@ def load_rules(path: Optional[str] = None) -> None:
         if groups:
             CONTROLLER_GROUPS = groups
             RULES_PATH = p
-        if manual or groups:
+
+        extras: List[IntakeExtraRule] = []
+        for g in data.get("intake_extras") or []:
+            g = g or {}
+            if not (g.get("ag_id_name") or g.get("description_contains")):
+                continue
+            extras.append(IntakeExtraRule(
+                name=str(g.get("name") or ""),
+                target_pn=str(g.get("target_pn") or ""),
+                production=str(g.get("production") or ""),
+                key_figure=str(g.get("key_figure") or ""),
+                ag_id_name=str(g.get("ag_id_name") or ""),
+                description_contains=str(g.get("description_contains") or ""),
+                apply_usage=bool(g.get("apply_usage", True)),
+            ))
+        if extras:
+            INTAKE_EXTRAS = extras
+            RULES_PATH = p
+        if manual or groups or extras:
             return
 
 
@@ -180,6 +253,14 @@ def load_manual_groups(path: Optional[str] = None) -> List[Tuple[str, str]]:
 def match_manual_rule(pn: str, ph_12nc: str = "", spec: str = "") -> Optional[ManualRule]:
     for rule in MANUAL_RULES:
         if rule.matches(pn, ph_12nc, spec):
+            return rule
+    return None
+
+
+def match_intake_extra(ag_id: str, description: str,
+                       key_figure: str = "") -> Optional[IntakeExtraRule]:
+    for rule in INTAKE_EXTRAS:
+        if rule.matches(ag_id, description, key_figure):
             return rule
     return None
 

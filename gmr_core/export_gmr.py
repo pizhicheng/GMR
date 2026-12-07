@@ -88,19 +88,19 @@ def _shifted_formula(row: int, stock_col: Optional[int],
 
 
 def _summary_formula(key: str, row: int, stock_col: Optional[int],
-                     openpo_col: Optional[int], cur_col: int, last_col: int) -> str:
-    """三个汇总公式改为页面口径：当前周→预测末周滚动窗口。"""
+                     openpo_col: Optional[int], start_col: int, last_col: int) -> str:
+    """三个汇总公式改为表格首周→末周：每周做表时随周列自动滚动。"""
     st = get_column_letter(stock_col or 19)
-    c = get_column_letter(cur_col)
+    s = get_column_letter(start_col)
     e = get_column_letter(last_col)
     if key == "fo":
-        return f"=${st}{row}-SUM({c}{row}:{e}{row})"
+        return f"=${st}{row}-SUM({s}{row}:{e}{row})"
     if key == "openpo":
-        return f"=SUM({c}{row + 2}:{e}{row + 2})"
+        return f"=SUM({s}{row + 2}:{e}{row + 2})"
     op = get_column_letter(openpo_col) if openpo_col else None
-    open_ref = f"${op}{row}" if op else f"SUM({c}{row + 2}:{e}{row + 2})"
+    open_ref = f"${op}{row}" if op else f"SUM({s}{row + 2}:{e}{row + 2})"
     return (f"=({st}{row}+{open_ref})"
-            f"-SUM({c}{row}:{e}{row})-SUM({c}{row + 1}:{e}{row + 1})")
+            f"-SUM({s}{row}:{e}{row})-SUM({s}{row + 1}:{e}{row + 1})")
 
 
 _SUMMARY_FIELDS = {
@@ -123,6 +123,7 @@ class ExportReport:
     formulas_preserved: int = 0
     formulas_rewritten: int = 0
     detail_rows: int = 0
+    headers_fixed: int = 0
     problems: List[str] = field(default_factory=list)
 
     def __iter__(self):          # 兼容旧调用：for msg in report
@@ -135,6 +136,7 @@ class ExportReport:
                 "formulas_preserved": self.formulas_preserved,
                 "formulas_rewritten": self.formulas_rewritten,
                 "detail_rows": self.detail_rows,
+                "headers_fixed": self.headers_fixed,
                 "problems": self.problems}
 
 
@@ -171,6 +173,47 @@ def _week_columns(ws) -> Dict[WeekKey, int]:
         if w and w not in out:
             out[w] = i + 1
     return out
+
+
+def _week_header_cells(ws) -> List[int]:
+    """第一行里的周列单元格：以已解析的周列为锚，取连续区间内的 WK 写法列。"""
+    parsed: List[int] = []
+    for c in range(1, min(ws.max_column or 0, 800) + 1):
+        if parse_week(ws.cell(row=1, column=c).value):
+            parsed.append(c)
+    if not parsed:
+        return []
+    lo, hi = min(parsed), max(parsed)
+    out: List[int] = []
+    for c in range(lo, hi + 1):
+        raw = ws.cell(row=1, column=c).value
+        s = norm_text(raw).upper().replace(" ", "")
+        if parse_week(raw) or (s.startswith("WK") and len(s) >= 4 and s[2:].isdigit()):
+            out.append(c)
+    return out
+
+
+def _fix_week_headers(ws, expected) -> List[str]:
+    """把第一行周列矫正为 WKYYXX 连续周序，返回「旧→新」说明。"""
+    cells = _week_header_cells(ws)
+    weeks = list(expected)
+    if not cells or not weeks:
+        return []
+    # 模板周列一般覆盖到预测末周；若比本次周数少，按右端对齐（早期到货周不占列）。
+    if len(weeks) >= len(cells):
+        target = weeks[-len(cells):]
+    else:
+        target = weeks + [None] * (len(cells) - len(weeks))
+    changes: List[str] = []
+    for c, w in zip(cells, target):
+        if w is None:
+            continue
+        old = ws.cell(row=1, column=c).value
+        if norm_text(old).upper().replace(" ", "") == w.gmr():
+            continue
+        ws.cell(row=1, column=c).value = w.gmr()
+        changes.append(f"{norm_text(old) or '空'}→{w.gmr()}")
+    return changes
 
 
 def _find_label_col(ws) -> Optional[int]:
@@ -238,6 +281,15 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
         rep.sheet = name
         ws = wb[name]
 
+        # 第一行周列按 WKYYXX 自动矫正（2026 年第 53 周 → WK2653）。
+        # 必须先矫正再建列索引，否则旧周头会让数据写到错误的列。
+        header_changes = _fix_week_headers(ws, result.weeks)
+        rep.headers_fixed = len(header_changes)
+        if header_changes:
+            rep.problems.append(
+                "第一行周列已自动矫正 %d 处：%s"
+                % (len(header_changes), "、".join(header_changes[:8])
+                   + (" 等" if len(header_changes) > 8 else "")))
         cols = _week_columns(ws)
         if not cols:
             raise ValueError(f"模板 sheet「{name}」第 1 行没有可识别的周列")
@@ -385,7 +437,13 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                         rep.diffs += 1
                     elif old in (None, "") and qty:
                         rep.diffs += 1
-                    if _is_formula(old):
+                    # 用户口径（2026-12-04 二次确认）：Intake 的 0 明确写 0，
+                    # Order / Supply 的 0 留空，避免满屏的 0 看花眼。留空同样会
+                    # 覆盖模板里的上周旧值/旧公式，不会把脏数据留在导出表里。
+                    blank_zero = series_name in ("order", "supply") and qty == 0
+                    if blank_zero:
+                        cell.value = None
+                    elif _is_formula(old):
                         # 模板公式多为上周手工敲进去的算术式，原样保留会让 Excel
                         # 重算回旧值，和页面不一致。按本次页面口径重写成公式，
                         # 且公式只引用单元格/列，不写结果数字。
@@ -401,8 +459,9 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                                 plan.material.key, w.gmr(), series_name)
                         rep.formulas_rewritten += 1
                     else:
-                        # 保留实际计算值，不四舍五入；0 写空保持 template 观感。
-                        cell.value = qty if qty else None
+                        # 保留实际计算值，不四舍五入；Intake/Shortage 的 0 写数字，
+                        # Order/Supply 的 0 已在上面留空。
+                        cell.value = float(qty)
 
             for key, val in (("stock", plan.stock), ("fo", plan.fo_shortage),
                              ("openpo", plan.open_po), ("total", plan.total_shortage)):
@@ -414,7 +473,7 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                     if key in ("fo", "openpo", "total"):
                         cell.value = _summary_formula(
                             key, r, summary.get("stock"),
-                            summary.get("openpo"), cur_col, last_col)
+                            summary.get("openpo"), start_col, last_col)
                         rep.formulas_rewritten += 1
                     else:
                         rep.formulas_preserved += 1
@@ -439,6 +498,7 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
 
     rep.problems.append(
         f"已写入 {rep.written} 组物料，跳过人工组 {rep.skipped_manual} 组，"
+        f"矫正周列表头 {rep.headers_fixed} 处，"
         f"按页面口径重写公式 {rep.formulas_rewritten} 格"
         f"（控制器行引用同周电源行，其余引用隐藏明细表 {rep.detail_rows} 行），"
         f"保留无关公式 {rep.formulas_preserved} 格，"

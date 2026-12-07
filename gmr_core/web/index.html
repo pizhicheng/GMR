@@ -352,7 +352,7 @@ td.ovcell{background:#fff4e0 !important;box-shadow:inset 0 0 0 1px #f3d29a}
   </nav>
   <div class="wkbox hide" id="wkbox">
     <span class="wklabel">当前周</span>
-    <select class="wk" id="weekSel" title="切换当前周后，所有缺口与汇总会按该周重算；也可以右键点表格里的任意周列"></select>
+    <select class="wk" id="weekSel" title="当前周只改变表格高亮与过去周淡化；FO / Open PO / Total 按表格首周→末周计算，也可以右键点表格里的任意周列"></select>
   </div>
   <button class="btn hide" id="btnDrawer" title="问题清单与数据来源">问题 <span id="issueBadge" class="pill gray">0</span></button>
   <button class="btn hide" id="btnReload" title="重新读取数据并计算">重新计算</button>
@@ -404,7 +404,7 @@ td.ovcell{background:#fff4e0 !important;box-shadow:inset 0 0 0 1px #f3d29a}
    ===================================================================== */
 const S = {
   data: null, stage: 'loading', bootAt: Date.now(),
-  filter: { q: '', only: 'all', mfr: '', sort: 'risk' },
+  filter: { q: '', only: 'all', mfr: '', sort: 'gmr' },
   open: new Set(), allOpen: false,
   drawerTab: 'issues',
   view: 'results',           // results | import | data
@@ -437,16 +437,45 @@ const $$ = s => Array.from(document.querySelectorAll(s));
 const esc = v => String(v == null ? '' : v)
   .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
   .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-const num = v => (v == null || v === '' || Number.isNaN(v)) ? '—'
-  : Math.round(v).toLocaleString('en-US');
-const fmtc = v => {           // 表格内紧凑显示
-  if (v == null || v === 0) return '';
-  const a = Math.abs(v);
-  if (a >= 100000) return (v/1000).toFixed(0) + 'k';
-  if (a >= 10000) return (v/1000).toFixed(1) + 'k';
-  return Math.round(v).toLocaleString('en-US');
+const num = v => {
+  if (v == null || v === '' || Number.isNaN(Number(v))) return '—';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  // 保留实际数值：只去掉浮点尾零，不做四舍五入。
+  return n.toLocaleString('en-US', { maximumFractionDigits: 10 });
 };
+const fmtc = v => {           // 表格内显示：实际值，不四舍五入；Order/Supply 的 0 由调用处留空
+  if (v == null) return '';
+  return num(v);
+};
+// 明细行：Order/Supply 的 0 留空（避免看花眼）；Intake/Shortage 的 0 照常显示。
+const fmtDetail = (series, v) =>
+  (series === 'order' || series === 'supply') && v != null && Number(v) === 0
+    ? '' : fmtc(v);
 const pct = (a,b) => b ? Math.round(a/b*100) : 0;
+
+// 悬停提示里的默认计算口径；后端会为特殊物料（控制器汇总/越南人工组）给出更精确的说法。
+const CALC_DEFAULT = {
+  stock:   '取每周物料盘算的本周库存（金鼎胜库存数量）',
+  fo:      'FO 缺 = 库存 − 全表周列内的 Order 实单合计',
+  openpo:  'Open PO = 全表周列内的 Supply 合计',
+  total:   'Total = (库存 + Open PO) − 全表周列内(Order + Intake)',
+  shortage:'Shortage[周] = 库存 + 截至本周累计 Supply − 截至本周累计 Order(提前一周) − 截至本周累计 Intake',
+  order:   'Order = 833 订单『要求入库交期』整体提前一周 × 用量；交货优先级 ok 不计入',
+  intake:  'Intake = FCST Unconstr Snapshot × 用量，不偏移',
+  supply:  'Supply = 未交货订单按『到货时间』落入对应周 × 出货数量；『处理中』不计入并告警',
+};
+function valueTip(m, series, iso, value, ovs, old){
+  const how = (m && m.calc && m.calc[series]) || CALC_DEFAULT[series] || '';
+  const head = iso ? `${iso}：${num(value)}` : `当前值：${num(value)}`;
+  const src = (m && m.source && m.source[series] && m.source[series][iso || '']) || [];
+  const srcText = src.length ? `\n源数据：\n${src.map(x => '· ' + x).join('\n')}` : '';
+  const changed = ovs && ovs.has(series + '|' + (iso || ''));
+  const adj = changed
+    ? `\n人工调整：${num(old)} → ${num(value)}（原因见『问题 / 记录』）`
+    : '';
+  return `${head}\n计算方式：${how}${srcText}${adj}`;
+}
 
 function toast(msg, kind, hint, ms){
   const el = document.createElement('div');
@@ -583,7 +612,7 @@ function renderHeader(stage, hasMats){
     const weeks = d.headers || [];
     sel.innerHTML = weeks.map(h =>
       `<option value="${esc(h.iso)}"${h.iso===d.current_week?' selected':''}>${esc(h.label)} · ${esc(h.iso)}</option>`).join('');
-    sel.title = `当前周 ${d.current_label}：切换后缺口与汇总按该周重算；也可以右键点表格里的任意周列`;
+    sel.title = `当前周 ${d.current_label}：只改变高亮与过去周淡化；FO / Open PO / Total 按表格首周→末周计算`;
   }
 }
 
@@ -945,6 +974,7 @@ function filtered(){
   else if (f.only === 'nodata') rows = rows.filter(m => !m.manual && !m.has_data);
   if (f.mfr) rows = rows.filter(m => (m.mfr||'') === f.mfr);
   const sorters = {
+    gmr:  (a,b) => (a.row - b.row) || a.pn.localeCompare(b.pn),
     risk: (a,b) => (a.manual - b.manual) || (a.total - b.total) || a.pn.localeCompare(b.pn),
     gap:  (a,b) => (a.worst_gap - b.worst_gap) || (a.total - b.total),
     pn:   (a,b) => a.pn.localeCompare(b.pn),
@@ -964,18 +994,25 @@ function renderResults(d){
 
   const kpis = [
     {t:'风险物料', v: riskN + ' 组', s:`共 ${st.materials||0} 组，其中人工 ${manualN} 组`,
-     cls: riskN ? 'neg' : 'pos'},
+     cls: riskN ? 'neg' : 'pos',
+     tip:'风险物料 = 非人工组中 Total < 0 或最深周缺口 < 0 的物料组数'},
     {t:'最大缺口（Total）', v: num(st.worst_gap||0), s: worstName(d),
-     cls: (st.worst_gap||0) < 0 ? 'neg' : 'pos'},
+     cls: (st.worst_gap||0) < 0 ? 'neg' : 'pos',
+     tip:'最大缺口 = 所有非人工物料 Total 的最小值；Total = (库存 + Open PO) − 全表周列内(Order + Intake)'},
     {t:'缺口合计', v: num(st.gap_total||0), s:'所有物料 Total 负值求和',
-     cls: (st.gap_total||0) < 0 ? 'neg' : ''},
+     cls: (st.gap_total||0) < 0 ? 'neg' : '',
+     tip:'缺口合计 = 所有非人工物料 Total 中负值之和（正值不计入）'},
     {t:'数据问题', v: String((d.problems||[]).length), s: badN ? `${badN} 条需处理` : '全部通过',
-     cls: badN ? 'neg' : 'pos'},
+     cls: badN ? 'neg' : 'pos',
+     tip:'数据问题 = 导入校验与计算产生的 block / warn / info 条数之和'},
     ...(d.has_overrides ? [{t:'人工调整', v: (d.override_count||0) + ' 处',
       s: S.showBase ? '当前显示：仅系统值' : '当前显示：含人工调整',
-      cls: S.showBase ? '' : 'neg'}] : []),
-    {t:'当前周', v: d.current_label || '—', s:`预测到 ${d.forecast_end || '—'}`},
-    {t:'计算耗时', v: (d.elapsed_ms||0) + ' ms', s:`${(d.weeks||[]).length} 周 × ${rows.length} 组`},
+      cls: S.showBase ? '' : 'neg',
+      tip:'人工调整 = 叠加在系统计算值上的修改次数；原始数据不覆盖，可撤销'}] : []),
+    {t:'当前周', v: d.current_label || '—', s:`预测到 ${d.forecast_end || '—'}`,
+     tip:'当前周只用于高亮与过去周淡化；FO / Open PO / Total 按表格首周→末周计算'},
+    {t:'计算耗时', v: (d.elapsed_ms||0) + ' ms', s:`${(d.weeks||[]).length} 周 × ${rows.length} 组`,
+     tip:'计算耗时 = 本次导入解析 + 计算 + 序列化的总时间'},
   ];
 
   $('#screen').innerHTML = `
@@ -989,7 +1026,7 @@ function renderResults(d){
       双击/直接点展开明细里的数量即可改，改完点底部「提交修改」并填写原因；
       系统原始数据不会被覆盖，随时可以撤销。</div></div>` : ''}
     <div class="kpis">${kpis.map(k =>
-      `<div class="kpi ${k.cls||''}"><div class="t">${esc(k.t)}</div>
+      `<div class="kpi ${k.cls||''}" title="${esc(k.tip||'')}"><div class="t">${esc(k.t)}</div>
         <div class="v">${esc(k.v)}</div><div class="s">${esc(k.s||'')}</div></div>`).join('')}
     </div>
   </div>
@@ -1008,6 +1045,7 @@ function renderResults(d){
       <button class="btn line sm" id="btnEdit">${S.edit ? '退出修改' : '修改数据'}</button>
       ${d.has_overrides ? `<button class="btn line sm" id="btnBase">${S.showBase ? '切回含人工调整' : '切换到仅系统值'}</button>` : ''}
       <select id="sort" class="chip" aria-label="排序">
+        <option value="gmr"${S.filter.sort==='gmr'?' selected':''}>GMR 表顺序</option>
         <option value="risk"${S.filter.sort==='risk'?' selected':''}>缺口优先</option>
         <option value="gap"${S.filter.sort==='gap'?' selected':''}>最大缺口</option>
         <option value="week"${S.filter.sort==='week'?' selected':''}>最早缺口周</option>
@@ -1065,9 +1103,9 @@ function buildTable(d, rows){
     <th style="min-width:76px">供应商</th>
     <th style="min-width:52px">用量</th>
     <th style="min-width:86px" title="库存（可修改）">Stock</th>
-    <th style="min-width:86px" title="库存 − 当前周及以后的全部实单">FO 缺</th>
-    <th style="min-width:86px" title="窗口内 Supply 合计">Open PO</th>
-    <th style="min-width:92px" title="(库存 + Open PO) − 窗口内(Order + Intake)">Total</th>
+    <th style="min-width:86px" title="库存 − 全表周列内的 Order 合计">FO 缺</th>
+    <th style="min-width:86px" title="全表周列内的 Supply 合计">Open PO</th>
+    <th style="min-width:92px" title="(库存 + Open PO) − 全表周列内(Order + Intake)">Total</th>
     ${weeks.map(h => `<th class="wkcol ${h.past?'past':''} ${h.current?'cur':''}"
         data-iso="${esc(h.iso)}" title="右键可把 ${esc(h.label)} 设为当前周">
         ${h.week}<span class="wknum">${h.year}</span></th>`).join('')}
@@ -1089,9 +1127,10 @@ function buildTable(d, rows){
     const stockBase = m.base ? m.base.stock : m.stock;
     const stockCell = (editing && !m.manual)
       ? cellInput(m, 'stock', '', m.stock, stockBase)
-      : `<span title="${num(m.stock)}">${fmtc(m.stock) || '<span class="zero">0</span>'}</span>`;
-    const stockAttr = (stockOv && !editing) ? 'class="ovcell" title="人工调整过：点『问题/记录』查看原因"' : '';
-    const stockTitle = editing ? '' : `title="${num(m.stock)}"`;
+      : `<span>${fmtc(m.stock) || '<span class="zero">0</span>'}</span>`;
+    const stockAttr = (stockOv && !editing) ? 'class="ovcell"' : '';
+    const stockTitle = editing ? ''
+      : `title="${esc(valueTip(m, 'stock', '', m.stock, ovs, stockBase))}"`;
 
     let h = `<tr class="mat ${m.manual?'manualrow':''} ${editing?'editing':''}"
         tabindex="0" data-key="${esc(m.key)}" aria-expanded="${open}">
@@ -1103,12 +1142,13 @@ function buildTable(d, rows){
       <td>${m.usage ? esc(String(m.usage)) : '—'}</td>
       <td ${stockAttr} ${stockTitle} style="text-align:right">${stockCell}</td>
       <td style="font-weight:${m.fo<0?600:400};color:${m.fo<0?'var(--red)':'inherit'}"
-          title="${num(m.fo)}">${fmtc(m.fo) || '<span class="zero">0</span>'}</td>
-      <td title="${num(m.openpo)}">${fmtc(m.openpo) || '<span class="zero">0</span>'}</td>
-      <td title="${num(m.total)}" style="${heat(m.total, scale)}font-weight:600">
+          title="${esc(valueTip(m, 'fo', '', m.fo, ovs))}">${fmtc(m.fo) || '<span class="zero">0</span>'}</td>
+      <td title="${esc(valueTip(m, 'openpo', '', m.openpo, ovs))}">${fmtc(m.openpo) || '<span class="zero">0</span>'}</td>
+      <td title="${esc(valueTip(m, 'total', '', m.total, ovs))}" style="${heat(m.total, scale)}font-weight:600">
           ${fmtc(m.total) || '<span class="zero">0</span>'}</td>
       ${weeks.map((h,i) => `<td class="${h.past?'pastcol':''} ${h.current?'curcol':''}"
-          style="${heat(m.shortage[i], scale)}" title="${esc(h.iso)}：${num(m.shortage[i])}">
+          style="${heat(m.shortage[i], scale)}"
+          title="${esc(valueTip(m, 'shortage', h.iso, m.shortage[i], ovs))}">
           ${fmtc(m.shortage[i])}</td>`).join('')}
     </tr>`;
 
@@ -1130,15 +1170,13 @@ function buildTable(d, rows){
           const old = baseArr ? baseArr[i] : arr[i];
           const inner = (editing && !m.manual && !isGap)
             ? cellInput(m, series, h.iso, arr[i], old)
-            : fmtc(arr[i]);
+            : fmtDetail(series, arr[i]);
           const cls = [
             h.past ? 'pastcol' : '', h.current ? 'curcol' : '',
             (ov && !editing) ? 'ovcell' : '',
           ].join(' ');
           const style = isGap ? heat(arr[i], scale) : '';
-          const title = ov && !editing
-            ? '人工调整过（原值 ' + num(old) + '）'
-            : `${h.iso}：${num(arr[i])}`;
+          const title = valueTip(m, series, h.iso, arr[i], ovs, old);
           return `<td class="${cls}" style="${style}" title="${esc(title)}">${inner}</td>`;
         }).join('')}
       </tr>`;
@@ -1433,7 +1471,7 @@ function openWeekMenu(x, y, iso){
       ? `<div class="it" style="color:#8b9bab;cursor:default">已经是当前周</div>`
       : `<button class="it" id="ctxSet">把 <b>${esc(iso)}</b> 设为当前周</button>`}
     <button class="it" id="ctxClose">取消</button>
-    <div class="hint">切换当前周后，FO 缺 / Open PO / Total 与缺口起点会按这一周重算</div>`;
+    <div class="hint">当前周只改变高亮；FO 缺 / Open PO / Total 按表格首周→末周计算</div>`;
   ctx.style.left = Math.max(6, Math.min(x, window.innerWidth - 250)) + 'px';
   ctx.style.top = Math.max(6, Math.min(y, window.innerHeight - 150)) + 'px';
   ctx.classList.add('show');
@@ -1628,10 +1666,13 @@ $('#btnExport').onclick = async () => {
     const blob = await r.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'GMR_' + ((S.data && S.data.current_week) || 'export') + '.xlsx';
+    // 下载文件名由服务端给出，与上传的 GMR 表一致。
+    let dl = r.headers.get('X-Export-Name') || '';
+    try { dl = decodeURIComponent(dl); } catch(e) {}
+    a.download = dl || 'GMR.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-    toast('已开始下载', 'ok', '文件名即本周版本号');
+    toast('已开始下载', 'ok', '文件名与上传的 GMR 表一致');
   } catch(e){
     toast('导出失败', 'err', e.message, 7000);
   } finally {
@@ -1707,7 +1748,7 @@ function helpHtml(){
       <tr><td>Order</td><td>833 订单表「要求入库交期 + 数量」× 用量</td><td>整体提前一周</td></tr>
       <tr><td>Intake</td><td>FCST「Unconstr Snapshot」× 用量</td><td>不偏移</td></tr>
       <tr><td>Supply</td><td>未交货订单「到货时间 + 出货数量」</td><td>不偏移</td></tr>
-      <tr><td>Stock</td><td>每周物料盘算「金鼎胜库存数量」</td><td>每周快照</td></tr>
+      <tr><td>Stock</td><td>每周物料盘算「金鼎胜库存数量」；越南人工组取 GMR 表手工填写值，程序不覆盖</td><td>每周快照</td></tr>
       <tr><td>Shortage</td><td colspan="2">库存 + 累计 Supply − 累计 Order − 累计 Intake</td></tr>
       </table>
       <div class="hint">用量按 12NC 取 FCST 的 Base UOM to PCE；没有则用 GMR 的 Total Usage。</div>
@@ -1715,8 +1756,7 @@ function helpHtml(){
     <div class="issue info">
       <div class="hd">窗口</div>
       <div class="mt" style="margin-top:4px">
-      <b>FO 缺</b>：无窗口，库存 − 当前周及以后的全部实单。<br>
-      <b>Open PO / Total</b>：当前周 → 预测末尾周（滚动），不是固定 52 周。</div>
+      <b>FO 缺 / Open PO / Total</b>：都按表格首周 → 末周计算（每周做表随周列自动滚动），不是固定 52 周；当前周只用于高亮。</div>
     </div>
     <div class="issue info">
       <div class="hd">不会覆盖人工数据</div>
@@ -1724,7 +1764,7 @@ function helpHtml(){
     </div>
     <div class="issue info">
       <div class="hd">刷新/换周</div>
-      <div style="margin-top:4px">顶部下拉可切换当前周（会重算）；改完 Excel 放回数据目录后点「重新计算」。</div>
+      <div style="margin-top:4px">顶部下拉可切换当前周（只影响高亮，不重算三项汇总）；改完 Excel 放回数据目录后点「重新计算」。</div>
     </div>`;
 }
 

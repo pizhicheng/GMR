@@ -24,6 +24,7 @@ from .normalize import (model_family, norm_12nc, norm_date, norm_pn,
                         norm_region, norm_text, split_12nc_cell, split_pns,
                         to_number)
 from .problems import Problem, ProblemBag
+from .rules import INTAKE_EXTRAS, match_intake_extra, match_manual_rule
 from .week import WeekKey, parse_week
 
 __all__ = [
@@ -238,6 +239,13 @@ class Material:
     manual: bool = False
     row: int = 0
     needs_review: bool = False
+    production: str = ""                  # domestic / vietnam
+    template_key: str = ""                # 导出模板定位用的原始 P/N|PH-12NC
+    manual_mode: str = ""                 # full / intake_only
+    intake_from_12nc: str = ""
+    manual_order: Dict[WeekKey, float] = field(default_factory=dict)
+    manual_supply: Dict[WeekKey, float] = field(default_factory=dict)
+    manual_stock: Optional[float] = None    # intake_only 人工组：GMR 表手工填写的 Stock
 
 
 @dataclass
@@ -252,6 +260,7 @@ class OrderLine:
     customer_po: str = ""
     dest: str = ""
     status_raw: str = ""
+    priority_raw: str = ""
 
 
 @dataclass
@@ -272,6 +281,9 @@ class FcstBook:
     weeks: List[WeekKey] = field(default_factory=list)
     desc: Dict[str, str] = field(default_factory=dict)
     warnings: List[Problem] = field(default_factory=list)
+    # 按规则名 → 12NC → 周 → 原始数量（未乘用量），供 engine 叠加到指定物料 Intake
+    extras: Dict[str, Dict[str, Dict[WeekKey, float]]] = field(default_factory=dict)
+    extra_desc: Dict[str, Dict[str, str]] = field(default_factory=dict)
 
     @property
     def last_week(self) -> Optional[WeekKey]:
@@ -297,6 +309,7 @@ _GMR_FIELDS = {
     "MOQ": ("MOQ",),
     "MPQ": ("MPQ",),
     "L/T": ("L/T", "LT", "LEAD TIME"),
+    "Stock": ("Stock", "库存"),
 }
 _GMR_REQUIRED = ("P/N",)
 
@@ -357,8 +370,15 @@ def load_gmr_master(path: str, sheet: Optional[str] = None,
         raise IngestError(f"{name}：缺少必需列，无法建立物料主数据",
                           hint="至少需要 P/N 列；另外需要一列 Order/Intake/Supply/Shortage 行标签")
 
+    week_cols: List[Tuple[WeekKey, int]] = []
+    for j, h in enumerate(header):
+        w = parse_week(h)
+        if w:
+            week_cols.append((w, j))
+
     out: List[Material] = []
-    seen: Dict[str, int] = {}
+    seen: Dict[str, tuple] = {}
+    base_seen: Dict[str, str] = {}
     for r in range(hi + 1, len(rows)):
         row = rows[r]
         label = norm_text(_get(row, idx["行标签"]))
@@ -384,9 +404,45 @@ def load_gmr_master(path: str, sheet: Optional[str] = None,
                         sheet=title, row=r + 1, column="用量")
             usage = 1.0
 
+        spec = norm_text(_get(row, idx["规格描述"]))
+        spec_low = spec.lower()
+        production = "vietnam" if ("vietnam" in spec_low or "越南" in spec) else "domestic"
+        rule = match_manual_rule(pn, ph, spec)
+        base_key = f"{pn}|{ph}"
+        prev_prod = base_seen.get(base_key)
+        # 同一 P/N+PH-12NC 的国内/越南两行不能互相覆盖；内部 key 带产地后缀，
+        # 导出仍用 template_key 定位原来的 GMR 行。
+        key = f"{base_key}|{production}" if prev_prod and prev_prod != production else base_key
+
+        manual_order: Dict[WeekKey, float] = {}
+        manual_supply: Dict[WeekKey, float] = {}
+        manual_stock: Optional[float] = None
+        if rule and rule.mode == "intake_only":
+            for offset, series in ((0, manual_order), (2, manual_supply)):
+                rr = r + offset
+                if rr >= len(rows):
+                    continue
+                if norm_text(_get(rows[rr], idx["行标签"])) != _LABELS[offset]:
+                    continue
+                for w, j in week_cols:
+                    q = to_number(_get(rows[rr], j))
+                    if q is not None:
+                        series[w] = float(q)
+            # 越南人工组的 Stock 也手工填写：取 GMR 表同一行的 Stock 汇总列，
+            # 不再用每周物料盘算覆盖。空值按 0 处理并提示。
+            sc = idx.get("Stock")
+            if sc is not None:
+                q = to_number(_get(row, sc))
+                if q is not None:
+                    manual_stock = float(q)
+            if manual_stock is None:
+                bag.add("warn", name, f"{pn or ph} 的 Stock 未手工填写，按 0 计算",
+                        sheet=title, row=r + 1, column="Stock",
+                        hint="越南人工组的 Stock 由 GMR 表手工维护，程序不会用每周物料盘算覆盖")
+
         m = Material(
-            key=f"{pn}|{ph}", pn=pn, pn_aliases=pns[1:], ph_12nc=ph,
-            spec=norm_text(_get(row, idx["规格描述"])),
+            key=key, pn=pn, pn_aliases=pns[1:], ph_12nc=ph,
+            spec=spec,
             mtype=norm_text(_get(row, idx["物料大类"])),
             manufacturer=norm_text(_get(row, idx["供应商"])),
             mpn=norm_text(_get(row, idx["厂内料号"])),
@@ -396,6 +452,14 @@ def load_gmr_master(path: str, sheet: Optional[str] = None,
             usage=float(usage),
             id12ncs=split_12nc_cell(_get(row, idx["覆盖的 12NC"])),
             row=r + 1,
+            manual=bool(rule),
+            production=production,
+            template_key=base_key,
+            manual_mode=rule.mode if rule else "",
+            intake_from_12nc=rule.intake_from_12nc if rule else "",
+            manual_order=manual_order,
+            manual_supply=manual_supply,
+            manual_stock=manual_stock,
         )
         if not m.pn:
             m.needs_review = True
@@ -409,10 +473,11 @@ def load_gmr_master(path: str, sheet: Optional[str] = None,
                     hint="在 GMR 表 F 列补上该物料对应的成品 12NC（换行分隔）")
         if m.key in seen:
             bag.add("info", name,
-                    f"主键重复 {m.key}（第 {seen[m.key]} 行与第 {r + 1} 行）",
+                    f"主键重复 {m.key}（第 {seen[m.key][0]} 行与第 {r + 1} 行）",
                     sheet=title, row=r + 1,
-                    hint="国内版/越南版应为不同 PH-12NC，否则后一组会覆盖前一组")
-        seen.setdefault(m.key, r + 1)
+                    hint="同一 P/N+PH-12NC+产地的物料重复，后一组不会覆盖前一组")
+        seen.setdefault(m.key, (r + 1, production))
+        base_seen.setdefault(base_key, production)
         out.append(m)
 
     if not out:
@@ -452,6 +517,9 @@ _FCST_FIELDS = {
     "品名": ("PRODUCT DESCRIPTION",),
     "单位换算": ("BASE UOM TO PCE", "UOM TO PCE"),
     "指标": ("KEY FIGURE",),
+    # 真实 WK2649 文件的列头是带连字符的写法；旧样本可能没有这一列。
+    "AG ID 名称": ("AG ID - NAME (RS)", "AG ID NAME (RS)", "AG ID-NAME (RS)",
+                   "AG ID NAME", "AG ID - NAME"),
 }
 
 
@@ -515,6 +583,14 @@ def load_fcst(path: str, sheet: Optional[str] = None,
             raise IngestError(f"{name}：缺少必需列「{biz}」",
                               hint="客户预测必须有 Product ID 与 Key Figure 两列")
 
+    ag_col = ci.get("AG ID 名称")
+    extras_hit = {r.name or "extra": 0 for r in INTAKE_EXTRAS}
+    if INTAKE_EXTRAS and ag_col is None:
+        bag.add("warn", name,
+                "客户预测缺少「AG ID - Name (RS)」列，额外 Intake（如 CN）未计入",
+                sheet=title,
+                hint="确认导出的 FCST 是否含该列；兼容写法：AG ID - Name (RS) / AG ID Name (RS)")
+
     week_cols = [(w, j) for j, h in enumerate(header) if (w := parse_week(h))]
     if not week_cols:
         raise IngestError(f"{name}：表头里没有可识别的周列",
@@ -536,6 +612,11 @@ def load_fcst(path: str, sheet: Optional[str] = None,
         desc = norm_text(_get(r, ci["品名"]))
         if desc:
             book.desc.setdefault(nc, desc)
+        ag = norm_text(_get(r, ag_col)) if ag_col is not None else ""
+        extra_rule = match_intake_extra(ag, desc, kf)
+        extra_key = extra_rule.name or "extra" if extra_rule else ""
+        if extra_rule:
+            extras_hit[extra_key] = extras_hit.get(extra_key, 0) + 1
         conv = to_number(_get(r, ci["单位换算"]))
         if conv is None or conv <= 0:
             if _get(r, ci["单位换算"]) not in (None, ""):
@@ -559,7 +640,21 @@ def load_fcst(path: str, sheet: Optional[str] = None,
             if num:
                 series[w] = series.get(w, 0.0) + num
                 numeric_cells += 1
+                if extra_rule:
+                    extra = book.extras.setdefault(extra_key, {}).setdefault(nc, {})
+                    extra[w] = extra.get(w, 0.0) + num
+                    book.extra_desc.setdefault(extra_key, {}).setdefault(nc, desc)
         n += 1
+
+    if ag_col is not None:
+        for rule in INTAKE_EXTRAS:
+            key = rule.name or "extra"
+            if not extras_hit.get(key):
+                bag.add("warn", name,
+                        f"额外 Intake 规则「{key}」没有命中任何行"
+                        f"（AG ID={rule.ag_id_name}，Description 含 {rule.description_contains}）",
+                        sheet=title,
+                        hint="检查 FCST 的 AG ID 列与产品描述是否变化；本周该来源按 0 处理")
 
     if dirty:
         # 同类脏值只报前 20 条，避免刷屏
@@ -598,6 +693,7 @@ _833_FIELDS = {
     "型号": ("型号", "MODEL"),
     "地区": ("地区", "REGION"),
     "订单状态": ("订单状态", "状态"),
+    "交货优先级": ("交货优先级", "交货优先", "DELIVERY PRIORITY"),
 }
 _833_REQUIRED = ("SKU", "数量", "要求入库交期")
 
@@ -648,6 +744,7 @@ def load_orders_833(path: str, sheet: Optional[str] = None,
     out: List[OrderLine] = []
     bad_date = bad_qty = bad_sku = 0
     detail_rows = 0
+    ok_rows = 0
     for i, r in enumerate(rows[hi + 1:], start=hi + 2):
         # 真实 833 是「一个订单 3 行」：第 1 行有 SKU/数量，后两行只有右侧按天的
         # 入库数/交货数/欠交（客户明确说不用管）。这两行必须静默跳过，
@@ -657,6 +754,13 @@ def load_orders_833(path: str, sheet: Optional[str] = None,
         has_sku = bool(norm_text(sku_raw))
         if not has_serial and not has_sku:
             detail_rows += 1
+            continue
+
+        # 交货优先级 = ok 表示已完成出货；库存表已是本周最新库存，
+        # 再计入 Order 会重复扣减，导致 Shortage 失真。保持原始值供核对，但不计算。
+        priority = norm_text(_get(r, ci["交货优先级"]))
+        if priority.replace(" ", "").lower() == "ok":
+            ok_rows += 1
             continue
 
         nc = norm_12nc(sku_raw)
@@ -699,11 +803,17 @@ def load_orders_833(path: str, sheet: Optional[str] = None,
             customer_po=norm_text(_get(r, ci["客户 PO"])),
             dest=norm_text(_get(r, ci["目的地"])),
             status_raw=norm_text(_get(r, ci["订单状态"])),
+            priority_raw=priority,
         ))
 
-    if not out and bad_sku + bad_qty + bad_date == 0:
+    if not out and bad_sku + bad_qty + bad_date + ok_rows == 0:
         raise IngestError(f"{name}：表头找到了，但一行订单也没有",
                           hint="确认 sheet 选对了、数据没有被筛选隐藏")
+    if ok_rows:
+        bag.add("info", name,
+                f"跳过 {ok_rows} 行交货优先级为 ok 的订单（已完成出货，不进入 Order）",
+                sheet=title, column="交货优先级",
+                hint="库存表已是本周最新库存，重复计入会让 Shortage 失真")
     for label, cnt, code in (("SKU 为空", bad_sku, "SKU"),
                              ("数量非数值", bad_qty, "数量"),
                              ("交期无法解析", bad_date, "要求入库交期")):
@@ -718,6 +828,8 @@ def load_orders_833(path: str, sheet: Optional[str] = None,
                 hint="833 每个订单占 3 行，只有第 1 行有 SKU 与数量，属正常结构")
     if diag is not None:
         diag.data_rows = len(out)
+        if ok_rows:
+            diag.notes.append(f"跳过 {ok_rows} 行交货优先级 ok（已出货）")
         if bad_date or bad_qty or bad_sku:
             diag.notes.append(
                 f"跳过 {bad_date} 行日期异常 / {bad_qty} 行数量异常 / {bad_sku} 行缺 SKU")

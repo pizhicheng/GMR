@@ -87,6 +87,12 @@ class TestDate(unittest.TestCase):
         self.assertEqual(norm_date("11/18/2026"), d)
         self.assertEqual(norm_date("2026-11-18出货"), d)
 
+    def test_excel_serial_dates(self):
+        """未交货订单的到货时间常是 Excel 序列号（样本 J 列）。"""
+        self.assertEqual(norm_date(46045), dt.date(2026, 1, 23))
+        self.assertEqual(norm_date(46078), dt.date(2026, 2, 25))
+        self.assertEqual(norm_date(46045.0), dt.date(2026, 1, 23))
+
     def test_unparseable(self):
         """'处理中' 必须返回 None 并进告警，不得静默当 0。"""
         self.assertIsNone(norm_date("处理中"))

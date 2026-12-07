@@ -202,12 +202,14 @@ class TestCompute(Base):
                              problems=cls.bag)
         cls.by_pn = {p.material.pn: p for p in cls.result.plans}
 
-    def test_manual_group_not_computed(self):
+    def test_manual_group_intake_only(self):
+        """越南人工组只接管 Intake；Order/Supply/Stock 保留 GMR 手工值。"""
         p = self.by_pn["OB-40962400-06"]
         self.assertTrue(p.manual)
-        self.assertEqual(p.stock, 0.0)
+        self.assertEqual(p.material.manual_mode, "intake_only")
+        self.assertEqual(p.stock, 999.0)
+        self.assertEqual(p.intake.get(WeekKey(2026, 47)), 100.0)
         self.assertEqual(sum(p.order.values()), 0.0)
-        self.assertEqual(sum(p.intake.values()), 0.0)
         self.assertEqual(sum(p.supply.values()), 0.0)
         self.assertFalse(p.risk, "人工组不应被算成风险物料")
 
@@ -215,6 +217,12 @@ class TestCompute(Base):
         p = self.by_pn["OB-10000000-01"]
         self.assertEqual(p.order[WeekKey(2026, 47)], 300.0)
         self.assertEqual(p.order.get(WeekKey(2026, 48), 0.0), 0.0)
+
+    def test_ok_priority_excluded_from_order(self):
+        """交货优先级 ok = 已出货，不得再计入 Order（样本行数量 999）。"""
+        p = self.by_pn["OB-10000000-01"]
+        self.assertEqual(sum(p.order.values()), 300.0)
+        self.assertTrue(any("交货优先级为 ok" in p.message for p in self.bag.items))
 
     def test_intake_uses_fcst_and_usage(self):
         self.assertEqual(self.by_pn["OB-10000000-01"].intake[WeekKey(2026, 48)], 230.0)
@@ -280,8 +288,8 @@ class TestExport(Base):
 
     def test_export_same_week_sheet(self):
         rep, out = self._export("WK47 GMR")
-        self.assertEqual(rep.written, 2)          # 人工组被跳过
-        self.assertEqual(rep.skipped_manual, 1)
+        self.assertEqual(rep.written, 3)          # intake_only 人工组也写回
+        self.assertEqual(rep.skipped_manual, 0)
         self.assertEqual(rep.sheet, "WK47 GMR")
         wb = openpyxl.load_workbook(out)
         ws = wb["WK47 GMR"]
@@ -297,20 +305,95 @@ class TestExport(Base):
         self.assertEqual(ws.cell(row=2, column=8).value, 1, "TOTAL USAGE 不应被覆盖")
         wb.close()
 
+    def test_export_rewrites_template_formulas_to_page_basis(self):
+        """导出仍写公式，但必须按页面口径重写，不能沿用上周手敲的旧算术式。"""
+        template = os.path.join(self.tmp, "tpl_formula.xlsx")
+        shutil.copyfile(self.paths["gmr"], template)
+        wb = openpyxl.load_workbook(template)
+        ws = wb.active
+        ws.title = "WK47 GMR"
+        formulas = {
+            (2, 20): "=S2-SUM(X2:AA2)",                         # FO
+            (2, 21): "=SUM(X4:AA4)",                            # Open PO
+            (2, 22): "=S2+U2-SUM(X2:AA2)-SUM(X3:AA3)",          # Total
+            (2, 24): "=X10+X11",                                # 控制器式 Order 汇总
+            (5, 24): "=$S2+SUM($X4:X4)-SUM($X2:W2)-SUM($X3:X3)",  # Shortage 滚动
+        }
+        for (r, c), f in formulas.items():
+            ws.cell(row=r, column=c).value = f
+        wb.save(template)
+        wb.close()
+
+        out = os.path.join(self.tmp, "out_formula.xlsx")
+        rep = export_gmr(self.result, template, out)
+        self.assertEqual(rep.formulas_rewritten, len(formulas))
+
+        expected = {
+            (2, 20): "=$S2-SUM(X2:AA2)",                       # FO
+            (2, 21): "=SUM(X4:AA4)",                            # Open PO
+            (2, 22): "=(S2+$U2)-SUM(X2:AA2)-SUM(X3:AA3)",      # Total
+            (2, 24): ("=SUMIFS('GMR源数据'!$F:$F,'GMR源数据'!$A:$A,"
+                      "\"OB-10000000-01|442296444801\",'GMR源数据'!$B:$B,"
+                      "\"WK2647\",'GMR源数据'!$C:$C,\"order\")"),  # 引用明细列
+            (5, 24): "=$S2+SUM($X4:X4)-SUM($X2:X2)-SUM($X3:X3)",  # Shortage 同周起算
+        }
+        wb = openpyxl.load_workbook(out)
+        ws = wb["WK47 GMR"]
+        for (r, c), f in expected.items():
+            self.assertEqual(ws.cell(row=r, column=c).value, f)
+        self.assertIn("GMR源数据", wb.sheetnames)
+        self.assertEqual(wb["GMR源数据"].sheet_state, "hidden")
+        self.assertGreaterEqual(rep.detail_rows, 1)
+        self.assertTrue(wb.calculation.fullCalcOnLoad)
+        self.assertTrue(wb.calculation.forceFullCalc)
+        wb.close()
+
+    def test_export_clears_stale_values_in_calculation_window(self):
+        """回归：模板里本周无计算值的周残留上周手工值时，导出必须清空。
+
+        真实事故：OB-41362411-03 的 Supply 在 GMR 模板里 WK2652=1200、
+        WK2701=1200，而本周只算出 WK2708=1500；旧导出只写有值的周，
+        旧值原样留下，导致导出与页面不一致。
+        """
+        template = os.path.join(self.tmp, "tpl_stale.xlsx")
+        shutil.copyfile(self.paths["gmr"], template)
+        wb = openpyxl.load_workbook(template)
+        ws = wb.active
+        ws.title = "WK47 GMR"
+        # 第 4 行 = Supply：本周只有 col 25(WK2648)=250；给 col 26 塞上周旧值。
+        stale_cell = ws.cell(row=4, column=26)
+        stale_cell.value = 9999
+        # 窗口外历史周（本样本没有）不在测试范围。
+        wb.save(template)
+        wb.close()
+        out = os.path.join(self.tmp, "out_stale.xlsx")
+        export_gmr(self.result, template, out)
+        wb = openpyxl.load_workbook(out)
+        ws = wb["WK47 GMR"]
+        self.assertEqual(ws.cell(row=4, column=25).value, 250)
+        # 2026-12-04 二次确认：Order/Supply 的 0 留空（旧值仍须被覆盖）。
+        self.assertIsNone(ws.cell(row=4, column=26).value,
+                          "Supply 本周无值必须留空，不能残留模板旧值")
+        # 渠道不同：人工组的 Order/Supply 保留模板手工值，不受清理影响。
+        self.assertIsNone(ws.cell(row=12, column=24).value)
+        wb.close()
+
     def test_export_other_week_sheet_does_not_crash(self):
         """回归：旧版写死 sheet='WK47 GMR'，换一周直接 KeyError。"""
         rep, out = self._export("WK48 GMR")
         self.assertEqual(rep.sheet, "WK48 GMR")
-        self.assertEqual(rep.written, 2)
+        self.assertEqual(rep.written, 3)
 
-    def test_manual_rows_untouched(self):
+    def test_manual_rows_intake_written(self):
         rep, out = self._export("WK47 GMR")
         wb = openpyxl.load_workbook(out)
         ws = wb["WK47 GMR"]
-        # 第三组（人工）从第 10 行开始，导出后周列必须仍为空
-        for r in range(10, 14):
-            for c in range(24, 28):
-                self.assertIsNone(ws.cell(row=r, column=c).value)
+        # 第三组（人工）从第 10 行开始：只有 Intake 与 Shortage 被程序写回，
+        # Order/Supply 仍保持模板原值（样本里为空）。
+        self.assertIsNone(ws.cell(row=10, column=24).value)   # Order
+        self.assertEqual(ws.cell(row=11, column=24).value, 100)  # Intake
+        self.assertIsNone(ws.cell(row=12, column=24).value)   # Supply
+        self.assertEqual(ws.cell(row=13, column=24).value, 899)  # Shortage
         wb.close()
 
 

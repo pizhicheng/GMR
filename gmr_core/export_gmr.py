@@ -1,11 +1,12 @@
 """导出 GMR 表 —— 以现有 GMR 表为模板原位写回，保证格式与客户看到的完全一致。
 
-策略（保真优先）：
-    1. 复制上一周的 GMR 表作为模板（列宽、颜色、四行结构、公式全部保留）；
-    2. 模板里已经是公式的单元格绝不写数字，原样保留并由 Excel 重算；
-       这覆盖 Shortage 周公式、FO/Open PO/Total 汇总公式，以及 A17/A18 的 Order 汇总公式；
-    3. 只在普通数值格里写回 Order / Intake / Supply / Shortage；
-    4. 更新 Stock / FO shortage / Open PO / Total shortage 四个汇总数（若非公式格）；
+策略（格式保真 + 数值与看板一致）：
+    1. 复制上一周的 GMR 表作为模板（列宽、颜色、四行结构、格式全部保留）；
+    2. 模板里是公式的格子仍然写成公式，但按本周页面口径重写，而不是沿用旧手工式；
+       旧模板里的 Order 常是 `=960+1440-2400` 这类上周手敲算术式，原样保留会让
+       Excel 重算回旧值，导致导出与页面不一致；
+    3. Shortage / FO / Open PO / Total 的公式改为引用本周写入的数据和当前窗口；
+    4. 普通数值格直接写回 Order / Intake / Supply / Shortage，不四舍五入；
     5. 人工组（越南版）的非 intake_only 行不覆盖 —— 那是业务手工填的。
 
 v1.1 修正：sheet 名、四个汇总列、周列、P/N 列、行标签列全部改成**按内容定位**。
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 import openpyxl
+from openpyxl.utils import get_column_letter
 
 from .engine import GmrResult
 from .normalize import norm_12nc, norm_text, split_pns
@@ -30,8 +32,60 @@ _LABELS = ("Order", "Intake", "Supply", "Shortage")
 
 
 def _is_formula(value) -> bool:
-    """判断模板单元格是不是公式。公式格在导出时一律保留，不写数值。"""
+    """判断模板单元格是不是公式。"""
     return isinstance(value, str) and value.lstrip().startswith("=")
+
+
+def _num(v) -> str:
+    """公式里的数字：保留浮点精度，避免 480.1 被写成 480。"""
+    try:
+        return repr(float(v))
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def _expr_from_terms(terms, qty) -> str:
+    """把页面实际命中的分项写成 Excel 公式体（不含 leading '='）。
+
+    模板里原来的 Order/Intake/Supply 公式多是上周手工敲进去的算术式
+    （如 `=960+1440-2400`），直接保留会让 Excel 重算回旧值。
+    这里用本次页面计算真实命中的分项重写，保证「看起来是公式」且数值一致。
+    """
+    vals = [float(x) for x in (terms or []) if x]
+    if not vals:
+        return "0" if not qty else _num(qty)
+    if len(vals) == 1:
+        return _num(vals[0])
+    # 分项太多时 Excel 公式会过长且难读，退回写最终结果
+    if len(vals) > 60 or sum(len(_num(x)) for x in vals) > 5000:
+        return _num(qty)
+    return "SUM(" + ",".join(_num(x) for x in vals) + ")"
+
+
+def _shifted_formula(row: int, stock_col: Optional[int],
+                     start_col: int, end_col: int) -> str:
+    """Shortage 滚动公式：与页面口径一致（Supply/Order/Intake 同周起算）。"""
+    st = get_column_letter(stock_col or 19)
+    s = get_column_letter(start_col)
+    e = get_column_letter(end_col)
+    return (f"=${st}{row}+SUM(${s}{row + 2}:{e}{row + 2})"
+            f"-SUM(${s}{row}:{e}{row})-SUM(${s}{row + 1}:{e}{row + 1})")
+
+
+def _summary_formula(key: str, row: int, stock_col: Optional[int],
+                     openpo_col: Optional[int], cur_col: int, last_col: int) -> str:
+    """三个汇总公式改为页面口径：当前周→预测末周滚动窗口。"""
+    st = get_column_letter(stock_col or 19)
+    c = get_column_letter(cur_col)
+    e = get_column_letter(last_col)
+    if key == "fo":
+        return f"=${st}{row}-SUM({c}{row}:{e}{row})"
+    if key == "openpo":
+        return f"=SUM({c}{row + 2}:{e}{row + 2})"
+    op = get_column_letter(openpo_col) if openpo_col else None
+    open_ref = f"${op}{row}" if op else f"SUM({c}{row + 2}:{e}{row + 2})"
+    return (f"=({st}{row}+{open_ref})"
+            f"-SUM({c}{row}:{e}{row})-SUM({c}{row + 1}:{e}{row + 1})")
 
 
 _SUMMARY_FIELDS = {
@@ -52,6 +106,7 @@ class ExportReport:
     diffs: int = 0
     missing_weeks: int = 0
     formulas_preserved: int = 0
+    formulas_rewritten: int = 0
     problems: List[str] = field(default_factory=list)
 
     def __iter__(self):          # 兼容旧调用：for msg in report
@@ -62,6 +117,7 @@ class ExportReport:
                 "skipped_manual": self.skipped_manual, "diffs": self.diffs,
                 "missing_weeks": self.missing_weeks,
                 "formulas_preserved": self.formulas_preserved,
+                "formulas_rewritten": self.formulas_rewritten,
                 "problems": self.problems}
 
 
@@ -198,6 +254,18 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
             rep.problems.append("模板第 1 行没有 Stock/FO/Open PO/Total 表头，"
                                 "按旧布局写到第 19–22 列")
 
+        # 页面窗口：起始周 / 当前周 / 预测末周。公式按这个窗口重写，
+        # 保证 Excel 重算结果和看板一致，而不是沿用模板里上周写死的区间。
+        start_col = cols.get(result.weeks[0]) if result.weeks else None
+        cur_col = cols.get(result.current_week) or start_col
+        last_col = cols.get(result.weeks[-1]) if result.weeks else None
+        if cur_col is None or last_col is None:
+            fallback = min(cols.values())
+            cur_col = cur_col or fallback
+            last_col = last_col or max(cols.values())
+        if start_col is None:
+            start_col = cur_col
+
         # 物料行索引（P/N + PH-12NC）。A17 国内/越南 PH-12NC 相同，
         # 因此同一 key 可能对应两行，再用 Description 区分。
         row_index: Dict[str, List[int]] = {}
@@ -237,26 +305,36 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                     f"{plan.material.key} 的第 {r} 行下面不是连续的 Order/Intake/Supply/Shortage，已跳过")
                 continue
 
-            for offset, series in enumerate((plan.order, plan.intake,
-                                             plan.supply, plan.shortage)):
+            terms = getattr(plan, "terms", {}) or {}
+            series_pairs = (
+                ("order", plan.order), ("intake", plan.intake),
+                ("supply", plan.supply), ("shortage", plan.shortage),
+            )
+            for offset, (series_name, series) in enumerate(series_pairs):
                 rr = r + offset
                 for w, qty in series.items():
                     c = cols.get(w)
                     if not c:
                         continue
                     cell = ws.cell(row=rr, column=c)
-                    # 模板里是公式就保留公式（例如 Shortage 滚动公式、
-                    # 国内 A17/A18 的 Order 规格汇总公式），让 Excel 按当前 GMR 口径重算。
-                    if _is_formula(cell.value):
-                        rep.formulas_preserved += 1
-                        continue
                     old = cell.value
                     if isinstance(old, (int, float)) and abs(old - qty) > 0.5:
                         rep.diffs += 1
                     elif old in (None, "") and qty:
                         rep.diffs += 1
-                    # 保留实际计算值，不四舍五入；0 写空保持 template 观感。
-                    cell.value = qty if qty else None
+                    if _is_formula(old):
+                        # 模板公式多为上周手工敲进去的算术式，原样保留会让 Excel
+                        # 重算回旧值，和页面不一致。按本次页面口径重写成公式。
+                        if series_name == "shortage" and c >= start_col:
+                            cell.value = _shifted_formula(
+                                r, summary.get("stock"), start_col, c)
+                        else:
+                            parts = terms.get(series_name, {}).get(w)
+                            cell.value = "=" + _expr_from_terms(parts, qty)
+                        rep.formulas_rewritten += 1
+                    else:
+                        # 保留实际计算值，不四舍五入；0 写空保持 template 观感。
+                        cell.value = qty if qty else None
 
             for key, val in (("stock", plan.stock), ("fo", plan.fo_shortage),
                              ("openpo", plan.open_po), ("total", plan.total_shortage)):
@@ -264,10 +342,14 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                 if not c:
                     continue
                 cell = ws.cell(row=r, column=c)
-                # FO / Open PO / Total（以及部分 Stock）在真实 GMR 里是公式，
-                # 保留公式由 Excel 基于本周写回的数据重算，不再用数字覆盖。
                 if _is_formula(cell.value):
-                    rep.formulas_preserved += 1
+                    if key in ("fo", "openpo", "total"):
+                        cell.value = _summary_formula(
+                            key, r, summary.get("stock"),
+                            summary.get("openpo"), cur_col, last_col)
+                        rep.formulas_rewritten += 1
+                    else:
+                        rep.formulas_preserved += 1
                     continue
                 cell.value = float(val)
             rep.written += 1
@@ -285,6 +367,7 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
 
     rep.problems.append(
         f"已写入 {rep.written} 组物料，跳过人工组 {rep.skipped_manual} 组，"
-        f"保留模板公式 {rep.formulas_preserved} 格，"
+        f"按页面口径重写公式 {rep.formulas_rewritten} 格，"
+        f"保留无关公式 {rep.formulas_preserved} 格，"
         f"与模板原值不同的格数 {rep.diffs}（自动值与人工维护值有差异属预期，需人工确认）")
     return rep

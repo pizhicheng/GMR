@@ -61,6 +61,9 @@ class MaterialPlan:
     calc: Dict[str, str] = field(default_factory=dict)
     # 源数据明细：{series: {week_iso 或 "": [展示行]}}，悬停时和 calc 一起显示
     source: Dict[str, Dict[str, List[str]]] = field(default_factory=dict)
+    # 导出公式构成项：{series: {week: [分项值]}}。
+    # 导出时若模板原格是公式，用这些分项重写成页面同口径公式，而不是沿用旧手工公式。
+    terms: Dict[str, Dict[WeekKey, List[float]]] = field(default_factory=dict)
 
     # ---- 派生洞察（给界面用，减少人工找） ----
     @property
@@ -290,8 +293,9 @@ def _controller_aggregates(
     materials: List[Material], fcst: FcstBook,
     order_by_nc: Dict[str, Dict[WeekKey, float]],
     intake_by_nc: Dict[str, Dict[WeekKey, float]],
-) -> Dict[tuple, Tuple[Dict[WeekKey, float], Dict[WeekKey, float]]]:
-    """按配置的电源规格组，预聚合控制器行的 Intake / Order。"""
+) -> Dict[tuple, Tuple[Dict[WeekKey, float], Dict[WeekKey, float], List[str],
+                       Dict[WeekKey, List[float]], Dict[WeekKey, List[float]]]]:
+    """按配置的电源规格组，预聚合控制器行的 Intake / Order（含导出公式分项）。"""
     spec_to_ncs: Dict[str, List[str]] = {}
     for m in materials:
         if m.production == "vietnam":     # 国内控制器不汇总越南电源需求
@@ -310,13 +314,20 @@ def _controller_aggregates(
                     ncs.append(nc)
         intake: Dict[WeekKey, float] = {}
         order: Dict[WeekKey, float] = {}
+        intake_terms: Dict[WeekKey, List[float]] = {}
+        order_terms: Dict[WeekKey, List[float]] = {}
         for nc in ncs:
             rate = fcst.usage.get(nc) or 1.0
             for w, q in intake_by_nc.get(nc, {}).items():
-                intake[w] = intake.get(w, 0.0) + q * rate
+                term = q * rate
+                intake[w] = intake.get(w, 0.0) + term
+                intake_terms.setdefault(w, []).append(term)
             for w, q in order_by_nc.get(nc, {}).items():
-                order[w] = order.get(w, 0.0) + q * rate
-        out[(grp.pn.upper(), grp.production)] = (intake, order, ncs)
+                term = q * rate
+                order[w] = order.get(w, 0.0) + term
+                order_terms.setdefault(w, []).append(term)
+        out[(grp.pn.upper(), grp.production)] = (
+            intake, order, ncs, intake_terms, order_terms)
     return out
 
 
@@ -356,6 +367,9 @@ def _apply_overrides(plan: MaterialPlan, overrides: List[dict],
         if week is None or week not in weeks_set:
             continue
         getattr(plan, series)[week] = value
+        # 人工调整后，导出公式也应只保留调整后的值，不再叠加原分项
+        if series in plan.terms:
+            plan.terms[series][week] = [value]
         plan.overridden.add((series, week.iso()))
 
 
@@ -476,6 +490,7 @@ def compute(
         rule = match_manual_rule(m.pn, m.ph_12nc, m.spec)
         manual = bool(rule)
         plan = MaterialPlan(material=m, manual=manual)
+        plan.terms = {k: {} for k in ("order", "intake", "supply")}
         mine = ov_by_key.get(m.key)
 
         if manual:
@@ -487,9 +502,15 @@ def compute(
                 if nc:
                     rate = _rate_for(nc, m, fcst)
                     for w, qty in intake_by_nc.get(nc, {}).items():
-                        plan.intake[w] = qty * rate
+                        term = qty * rate
+                        plan.intake[w] = term
+                        plan.terms["intake"][w] = [term]
                 plan.order.update(m.manual_order)
                 plan.supply.update(m.manual_supply)
+                for w, qty in m.manual_order.items():
+                    plan.terms["order"][w] = [float(qty)]
+                for w, qty in m.manual_supply.items():
+                    plan.terms["supply"][w] = [float(qty)]
                 manual_stock = getattr(m, "manual_stock", None)
                 plan.stock = float(manual_stock) if manual_stock is not None else 0.0
                 plan.calc = {
@@ -539,9 +560,13 @@ def compute(
         for nc in m.id12ncs:
             rate = conv[nc]
             for w, qty in intake_by_nc.get(nc, {}).items():
-                plan.intake[w] = plan.intake.get(w, 0.0) + qty * rate
+                term = qty * rate
+                plan.intake[w] = plan.intake.get(w, 0.0) + term
+                plan.terms["intake"].setdefault(w, []).append(term)
             for w, qty in order_by_nc.get(nc, {}).items():
-                plan.order[w] = plan.order.get(w, 0.0) + qty * rate
+                term = qty * rate
+                plan.order[w] = plan.order.get(w, 0.0) + term
+                plan.terms["order"].setdefault(w, []).append(term)
 
         # 控制器行：按配置规格组汇总 Intake / Order（覆盖按自身 12NC 算出的值）。
         for grp in CONTROLLER_GROUPS:
@@ -553,6 +578,8 @@ def compute(
             if agg:
                 plan.intake = dict(agg[0])
                 plan.order = dict(agg[1])
+                plan.terms["intake"] = dict(agg[3]) if len(agg) > 3 else {}
+                plan.terms["order"] = dict(agg[4]) if len(agg) > 4 else {}
                 ncs = agg[2] if len(agg) > 2 else []
                 where = "国内 A17" if grp.production == "domestic" else "室外 A18"
                 suffix = (f"（{len(grp.specs)} 类电源规格、{len(ncs)} 个 12NC）"
@@ -567,6 +594,7 @@ def compute(
 
         for w, qty in supply_by_pn.get(m.pn, {}).items():
             plan.supply[w] = plan.supply.get(w, 0.0) + qty
+            plan.terms["supply"].setdefault(w, []).append(float(qty))
 
         plan.stock = float(stock.get(m.pn, 0.0) or 0.0)
 

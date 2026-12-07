@@ -305,8 +305,8 @@ class TestExport(Base):
         self.assertEqual(ws.cell(row=2, column=8).value, 1, "TOTAL USAGE 不应被覆盖")
         wb.close()
 
-    def test_export_preserves_template_formulas(self):
-        """导出必须以当前 GMR 表为准：模板里是公式的格不能被数字覆盖。"""
+    def test_export_rewrites_template_formulas_to_page_basis(self):
+        """导出仍写公式，但必须按页面口径重写，不能沿用上周手敲的旧算术式。"""
         template = os.path.join(self.tmp, "tpl_formula.xlsx")
         shutil.copyfile(self.paths["gmr"], template)
         wb = openpyxl.load_workbook(template)
@@ -326,11 +326,18 @@ class TestExport(Base):
 
         out = os.path.join(self.tmp, "out_formula.xlsx")
         rep = export_gmr(self.result, template, out)
-        self.assertEqual(rep.formulas_preserved, len(formulas))
+        self.assertEqual(rep.formulas_rewritten, len(formulas))
 
+        expected = {
+            (2, 20): "=$S2-SUM(X2:AA2)",                       # FO
+            (2, 21): "=SUM(X4:AA4)",                            # Open PO
+            (2, 22): "=(S2+$U2)-SUM(X2:AA2)-SUM(X3:AA3)",      # Total
+            (2, 24): "=300.0",                                  # 页面 Order 值
+            (5, 24): "=$S2+SUM($X4:X4)-SUM($X2:X2)-SUM($X3:X3)",  # Shortage 同周起算
+        }
         wb = openpyxl.load_workbook(out)
         ws = wb["WK47 GMR"]
-        for (r, c), f in formulas.items():
+        for (r, c), f in expected.items():
             self.assertEqual(ws.cell(row=r, column=c).value, f)
         self.assertTrue(wb.calculation.fullCalcOnLoad)
         self.assertTrue(wb.calculation.forceFullCalc)

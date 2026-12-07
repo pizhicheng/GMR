@@ -26,7 +26,7 @@ import webbrowser
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from . import __version__, appconfig, build_time, winui
 from .engine import ComputeError, GmrResult, compute
@@ -393,32 +393,32 @@ class AppState:
                 "row": m.row,
                 "needs_review": m.needs_review,
                 "manual": p.manual,
-                "stock": round(p.stock, 1),
-                "fo": round(p.fo_shortage, 1),
-                "openpo": round(p.open_po, 1),
-                "total": round(p.total_shortage, 1),
+                "stock": p.stock,
+                "fo": p.fo_shortage,
+                "openpo": p.open_po,
+                "total": p.total_shortage,
                 "risk": p.risk,
                 "gap_week": p.first_gap_week.gmr() if p.first_gap_week else "",
-                "worst_gap": round(p.worst_gap, 1),
+                "worst_gap": p.worst_gap,
                 "worst_week": p.worst_gap_week.gmr() if p.worst_gap_week else "",
-                "shortage": [round(p.shortage.get(w, 0), 1) for w in weeks],
-                "order": [round(p.order.get(w, 0), 1) for w in weeks],
-                "intake": [round(p.intake.get(w, 0), 1) for w in weeks],
-                "supply": [round(p.supply.get(w, 0), 1) for w in weeks],
+                "shortage": [p.shortage.get(w, 0) for w in weeks],
+                "order": [p.order.get(w, 0) for w in weeks],
+                "intake": [p.intake.get(w, 0) for w in weeks],
+                "supply": [p.supply.get(w, 0) for w in weeks],
                 "overridden": sorted([list(x) for x in p.overridden]),
             }
             # 有调整时附带基线，供前端「仅系统值 / 含人工调整」切换
             bp = base_plans.get(m.key)
             if bp is not None:
                 row["base"] = {
-                    "stock": round(bp.stock, 1),
-                    "fo": round(bp.fo_shortage, 1),
-                    "openpo": round(bp.open_po, 1),
-                    "total": round(bp.total_shortage, 1),
-                    "shortage": [round(bp.shortage.get(w, 0), 1) for w in weeks],
-                    "order": [round(bp.order.get(w, 0), 1) for w in weeks],
-                    "intake": [round(bp.intake.get(w, 0), 1) for w in weeks],
-                    "supply": [round(bp.supply.get(w, 0), 1) for w in weeks],
+                    "stock": bp.stock,
+                    "fo": bp.fo_shortage,
+                    "openpo": bp.open_po,
+                    "total": bp.total_shortage,
+                    "shortage": [bp.shortage.get(w, 0) for w in weeks],
+                    "order": [bp.order.get(w, 0) for w in weeks],
+                    "intake": [bp.intake.get(w, 0) for w in weeks],
+                    "supply": [bp.supply.get(w, 0) for w in weeks],
                 }
             mats.append(row)
             if not p.manual:
@@ -429,17 +429,18 @@ class AppState:
             m["has_order"] = any(m["order"])
             m["has_data"] = any(m["intake"]) or any(m["order"]) or any(m["supply"])
 
-        mats.sort(key=lambda x: (x["manual"], x["total"], x["pn"]))
+        # 默认按 GMR 表的行顺序（用户习惯的物料编码顺序）；前端仍可切换其他排序。
+        mats.sort(key=lambda x: (x["row"] or 10**9, x["pn"]))
         auto = [m for m in mats if not m["manual"]]
         scale = _p95([abs(v) for m in auto for v in m["shortage"] if v]) or scale or 1.0
 
         stats = dict(r.stats)
         stats.update({
             "risk": sum(1 for m in auto if m["risk"]),
-            "gap_total": round(sum(min(m["total"], 0) for m in auto), 1),
-            "worst_gap": round(min((m["worst_gap"] for m in auto), default=0.0), 1),
+            "gap_total": sum(min(m["total"], 0) for m in auto),
+            "worst_gap": min((m["worst_gap"] for m in auto), default=0.0),
             "with_data": sum(1 for m in auto if m["has_data"]),
-            "scale": round(scale, 1),
+            "scale": scale,
             "unmatched": len(r.unmatched),
         })
         return {
@@ -499,10 +500,11 @@ class AppState:
 
         table("orders",
               ["12NC", "型号", "地区", "要求入库周", "数量", "PO", "客户 PO",
-               "目的地", "订单状态"],
+               "目的地", "订单状态", "交货优先级"],
               [[o.id12nc, o.model, o.region,
                 o.req_week.gmr() if o.req_week else "（无法解析）",
-                o.qty, o.po, o.customer_po, o.dest, o.status_raw]
+                o.qty, o.po, o.customer_po, o.dest, o.status_raw,
+                o.priority_raw]
                for o in orders])
 
         table("undelivered",
@@ -851,11 +853,19 @@ def _make_handler(state: AppState):
                     blob, rep = state.export()
                 except Exception as exc:
                     return self._json({"ok": False, "error": str(exc)}, 500)
-                name = f"GMR_{state.snapshot().week or 'export'}.xlsx"
+                # 下载名保持与上传的 GMR 表一致，不再自行拼本周周次。
+                template = state.template or state.store.path_for("gmr") or ""
+                name = os.path.basename(template) or f"GMR_{state.snapshot().week or 'export'}.xlsx"
+                if not name.lower().endswith((".xlsx", ".xlsm", ".xltx", ".xltm")):
+                    name += ".xlsx"
+                encoded = quote(name, safe="")
+                fallback = name if name.isascii() else "GMR.xlsx"
                 return self._send(
                     200, blob,
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    {"Content-Disposition": f'attachment; filename="{name}"'})
+                    {"Content-Disposition":
+                     f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{encoded}',
+                     "X-Export-Name": encoded})
             if path == "/api/files":
                 return self._json({"ok": True, "files": state.current_files()})
             if path == "/api/raw":

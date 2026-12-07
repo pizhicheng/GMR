@@ -21,13 +21,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from .classify import Unmatched, audit_coverage
 from .ingest import (FcstBook, Material, OrderLine, UndeliveredLine,
                      KF_UNCONSTR)
 from .problems import Problem, ProblemBag
-from .rules import MANUAL_GROUPS
+from .rules import (CONTROLLER_GROUPS, MANUAL_GROUPS, match_manual_rule,
+                    spec_key)
 from .week import WeekKey, parse_week
 
 __all__ = ["ComputeError", "MaterialPlan", "GmrResult", "compute", "MANUAL_RULE"]
@@ -108,11 +109,49 @@ def _usage_of(m: Material, fcst: FcstBook) -> Dict[str, float]:
     return out
 
 
-def _is_manual(m: Material, manual_keys: set) -> bool:
-    if (m.pn, m.ph_12nc) in manual_keys:
-        return True
-    # 兜底：规格里写了 Vietnam 的，按人工维护处理（客户确认越南数据由当地填报）
-    return "vietnam" in (m.spec or "").lower()
+def _is_manual(m: Material, manual_keys: Optional[set] = None) -> bool:
+    return match_manual_rule(m.pn, m.ph_12nc, m.spec) is not None
+
+
+def _rate_for(nc: str, m: Material, fcst: FcstBook) -> float:
+    rate = fcst.usage.get(nc)
+    if rate is None or rate <= 0:
+        rate = m.usage if m.usage and m.usage > 0 else 1.0
+    return float(rate)
+
+
+def _controller_aggregates(
+    materials: List[Material], fcst: FcstBook,
+    order_by_nc: Dict[str, Dict[WeekKey, float]],
+    intake_by_nc: Dict[str, Dict[WeekKey, float]],
+) -> Dict[tuple, Tuple[Dict[WeekKey, float], Dict[WeekKey, float]]]:
+    """按配置的电源规格组，预聚合控制器行的 Intake / Order。"""
+    spec_to_ncs: Dict[str, List[str]] = {}
+    for m in materials:
+        if m.production == "vietnam":     # 国内控制器不汇总越南电源需求
+            continue
+        k = spec_key(m.spec)
+        for nc in m.id12ncs:
+            if nc not in spec_to_ncs.setdefault(k, []):
+                spec_to_ncs[k].append(nc)
+
+    out: Dict[tuple, Tuple[Dict[WeekKey, float], Dict[WeekKey, float]]] = {}
+    for grp in CONTROLLER_GROUPS:
+        ncs: List[str] = []
+        for spec in grp.specs:
+            for nc in spec_to_ncs.get(spec_key(spec), []):
+                if nc not in ncs:
+                    ncs.append(nc)
+        intake: Dict[WeekKey, float] = {}
+        order: Dict[WeekKey, float] = {}
+        for nc in ncs:
+            rate = fcst.usage.get(nc) or 1.0
+            for w, q in intake_by_nc.get(nc, {}).items():
+                intake[w] = intake.get(w, 0.0) + q * rate
+            for w, q in order_by_nc.get(nc, {}).items():
+                order[w] = order.get(w, 0.0) + q * rate
+        out[(grp.pn.upper(), grp.production)] = (intake, order, ncs)
+    return out
 
 
 def _finalize_plan(plan: MaterialPlan, weeks: List[WeekKey],
@@ -194,7 +233,11 @@ def compute(
     order_by_nc: Dict[str, Dict[WeekKey, float]] = {}
     dropped_no_week = dropped_out = 0
     dropped_qty = 0.0
+    shipped_ok = 0
     for o in orders:
+        if str(getattr(o, "priority_raw", "")).replace(" ", "").lower() == "ok":
+            shipped_ok += 1
+            continue
         if o.req_week is None:
             dropped_no_week += 1
             dropped_qty += o.qty
@@ -206,6 +249,10 @@ def compute(
             continue
         d = order_by_nc.setdefault(o.id12nc, {})
         d[w] = d.get(w, 0.0) + o.qty
+    if shipped_ok:
+        bag.add("info", "833 订单表",
+                f"{shipped_ok} 行交货优先级为 ok 的订单已出货，未计入 Order",
+                hint="库存表是本周最新库存，重复计入会导致 Shortage 失真")
     if dropped_no_week:
         bag.add("warn", "833 订单表",
                 f"{dropped_no_week} 行订单没有可用交期，未计入 Order",
@@ -221,6 +268,8 @@ def compute(
         s = kfs.get(KF_UNCONSTR) or {}
         if s:
             intake_by_nc[nc] = {w: v for w, v in s.items() if w in weeks}
+
+    controller_agg = _controller_aggregates(materials, fcst, order_by_nc, intake_by_nc)
 
     supply_by_pn: Dict[str, Dict[WeekKey, float]] = {}
     supply_no_eta = 0
@@ -242,17 +291,34 @@ def compute(
     window = [w for w in weeks if current_week <= w <= forecast_end]
     weeks_set = set(weeks)
     manual_count = 0
+    partial_count = 0
 
     ov_by_key: Dict[str, List[dict]] = {}
     for ov in overrides or []:
         ov_by_key.setdefault(str(ov.get("key") or ""), []).append(ov)
 
     for m in materials:
-        manual = _is_manual(m, manual_keys)
+        rule = match_manual_rule(m.pn, m.ph_12nc, m.spec)
+        manual = bool(rule)
         plan = MaterialPlan(material=m, manual=manual)
+        mine = ov_by_key.get(m.key)
+
         if manual:
-            # 整组人工维护：不自动算、也不显示为"无缺口"
             manual_count += 1
+            if rule and rule.mode == "intake_only":
+                partial_count += 1
+                # 只接管 Intake；Order/Supply 保留 GMR 原值 + 人工调整，Stock 取本周库存。
+                nc = rule.intake_from_12nc
+                if nc:
+                    rate = _rate_for(nc, m, fcst)
+                    for w, qty in intake_by_nc.get(nc, {}).items():
+                        plan.intake[w] = qty * rate
+                plan.order.update(m.manual_order)
+                plan.supply.update(m.manual_supply)
+                plan.stock = float(stock.get(m.pn, 0.0) or 0.0)
+                if mine:
+                    _apply_overrides(plan, mine, weeks_set, parse_week)
+                _finalize_plan(plan, weeks, window, current_week)
             result.plans.append(plan)
             continue
 
@@ -265,22 +331,37 @@ def compute(
             for w, qty in order_by_nc.get(nc, {}).items():
                 plan.order[w] = plan.order.get(w, 0.0) + qty * rate
 
+        # 控制器行：按配置规格组汇总 Intake / Order（覆盖按自身 12NC 算出的值）。
+        for grp in CONTROLLER_GROUPS:
+            if grp.pn.upper() != m.pn.upper():
+                continue
+            if grp.production and grp.production != m.production:
+                continue
+            agg = controller_agg.get((grp.pn.upper(), grp.production))
+            if agg:
+                plan.intake = dict(agg[0])
+                plan.order = dict(agg[1])
+                break
+
         for w, qty in supply_by_pn.get(m.pn, {}).items():
             plan.supply[w] = plan.supply.get(w, 0.0) + qty
 
         plan.stock = float(stock.get(m.pn, 0.0) or 0.0)
 
-        mine = ov_by_key.get(m.key)
         if mine:
             _apply_overrides(plan, mine, weeks_set, parse_week)
         _finalize_plan(plan, weeks, window, current_week)
 
         result.plans.append(plan)
 
-    if manual_count:
+    if partial_count:
         bag.add("info", "计算",
-                f"{manual_count} 组越南人工维护物料未自动计算（界面会标『人工』）",
-                hint="客户确认：整组 stock/order/intake/supply 由越南填报，程序不覆盖")
+                f"{partial_count} 组人工物料的 Intake 已由 FCST 自动计算，Order/Supply 保留原值",
+                hint="客户确认：越南组只接管 Intake；Order/Supply 程序不覆盖，Stock 取本周库存")
+    if manual_count - partial_count:
+        bag.add("info", "计算",
+                f"{manual_count - partial_count} 组越南人工维护物料未自动计算（界面会标『人工』）",
+                hint="整组 stock/order/intake/supply 由越南填报，程序不覆盖")
 
     # 库存表里有、GMR 里没有的 P/N
     known_pn = {m.pn for m in materials if m.pn}

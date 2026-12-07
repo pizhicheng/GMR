@@ -186,22 +186,36 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
             rep.problems.append("模板第 1 行没有 Stock/FO/Open PO/Total 表头，"
                                 "按旧布局写到第 19–22 列")
 
-        # 物料行索引（P/N + PH-12NC）
-        row_index: Dict[str, int] = {}
+        # 物料行索引（P/N + PH-12NC）。A17 国内/越南 PH-12NC 相同，
+        # 因此同一 key 可能对应两行，再用 Description 区分。
+        row_index: Dict[str, List[int]] = {}
+        desc_col = _col_by_header(ws, 1, ("DESCRIPTION", "描述"))
         for r in range(1, (ws.max_row or 0) + 1):
             if norm_text(ws.cell(row=r, column=label_col).value) != "Order":
                 continue
             pns = split_pns(ws.cell(row=r, column=pn_col).value)
             pn = pns[0] if pns else ""
             ph = norm_12nc(ws.cell(row=r, column=ph_col).value)
-            row_index[f"{pn}|{ph}"] = r
+            row_index.setdefault(f"{pn}|{ph}", []).append(r)
 
         for plan in result.plans:
-            r = row_index.get(plan.material.key)
+            base_key = plan.material.template_key or plan.material.key
+            candidates = row_index.get(base_key) or []
+            r = candidates[0] if candidates else None
+            if len(candidates) > 1 and desc_col:
+                want_vn = (plan.material.production == "vietnam"
+                           or "vietnam" in (plan.material.spec or "").lower()
+                           or "越南" in (plan.material.spec or ""))
+                for cand in candidates:
+                    desc = norm_text(ws.cell(row=cand, column=desc_col).value)
+                    is_vn = "vietnam" in desc.lower() or "越南" in desc
+                    if is_vn == want_vn:
+                        r = cand
+                        break
             if r is None:
-                rep.problems.append(f"模板里找不到物料行：{plan.material.key}")
+                rep.problems.append(f"模板里找不到物料行：{base_key}")
                 continue
-            if plan.manual:
+            if plan.manual and getattr(plan.material, "manual_mode", "") != "intake_only":
                 rep.skipped_manual += 1
                 continue
             labels = [norm_text(ws.cell(row=r + k, column=label_col).value)
@@ -223,13 +237,14 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                         rep.diffs += 1
                     elif old in (None, "") and qty:
                         rep.diffs += 1
-                    ws.cell(row=rr, column=c).value = round(qty, 2) if qty else None
+                    # 保留实际计算值，不四舍五入；0 写空保持 template 观感。
+                    ws.cell(row=rr, column=c).value = qty if qty else None
 
             for key, val in (("stock", plan.stock), ("fo", plan.fo_shortage),
                              ("openpo", plan.open_po), ("total", plan.total_shortage)):
                 c = summary.get(key)
                 if c:
-                    ws.cell(row=r, column=c).value = round(float(val), 2)
+                    ws.cell(row=r, column=c).value = float(val)
             rep.written += 1
 
         wb.save(out_path)

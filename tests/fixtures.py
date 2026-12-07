@@ -116,19 +116,20 @@ def _orders(out_dir: str) -> str:
     ws = wb.active
     ws.title = "订单总表-20260224"
     head = ["序号", "要求入库交期", "PO", "Customer PO", "目的地", "SKU",
-            "数量", "型号", "地区", "订单状态"]
+            "数量", "型号", "地区", "订单状态", "交货优先级"]
     for i, h in enumerate(head, start=1):
         ws.cell(row=1, column=i, value=h)
 
     good_week = dt.date(2026, 11, 18)      # 2026W47，提前一周 -> 2026W46（窗口外）
     in_window = dt.date(2026, 11, 25)      # 2026W48 -> 提前一周 = WK2647 ✓
     rows = [
-        (1, in_window, "P1", "C1", "EU", "929004610401", 300, "Indoor ", "EU", "已出货"),
-        (2, in_window, "P2", "C2", "EU", "929004610403", 4, "indoor", "EU", "生产中"),
-        (3, "处理中", "P3", "C3", "UK", "929004610402", 500, "NEON", "UK", "未出货"),
-        (4, good_week, "P4", "C4", "EU", "929004610401", 60, "indoor Pro", "EU", "已出货"),
-        (5, in_window, "P5", "C5", "EU", "", 10, "indoor", "EU", "已出货"),
-        (6, in_window, "P6", "C6", "EU", "929004610401", "待定", "indoor", "EU", "已出货"),
+        (1, in_window, "P1", "C1", "EU", "929004610401", 300, "Indoor ", "EU", "已出货", "1"),
+        (2, in_window, "P2", "C2", "EU", "929004610403", 4, "indoor", "EU", "生产中", "2"),
+        (3, "处理中", "P3", "C3", "UK", "929004610402", 500, "NEON", "UK", "未出货", "1"),
+        (4, good_week, "P4", "C4", "EU", "929004610401", 60, "indoor Pro", "EU", "已出货", "1"),
+        (5, in_window, "P5", "C5", "EU", "", 10, "indoor", "EU", "已出货", "1"),
+        (6, in_window, "P6", "C6", "EU", "929004610401", "待定", "indoor", "EU", "已出货", "1"),
+        (7, in_window, "P7", "C7", "EU", "929004610401", 999, "indoor", "EU", "已出货", "OK"),
     ]
     r = 2
     for row in rows:

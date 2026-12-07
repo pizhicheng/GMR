@@ -404,7 +404,7 @@ td.ovcell{background:#fff4e0 !important;box-shadow:inset 0 0 0 1px #f3d29a}
    ===================================================================== */
 const S = {
   data: null, stage: 'loading', bootAt: Date.now(),
-  filter: { q: '', only: 'all', mfr: '', sort: 'risk' },
+  filter: { q: '', only: 'all', mfr: '', sort: 'gmr' },
   open: new Set(), allOpen: false,
   drawerTab: 'issues',
   view: 'results',           // results | import | data
@@ -437,14 +437,16 @@ const $$ = s => Array.from(document.querySelectorAll(s));
 const esc = v => String(v == null ? '' : v)
   .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
   .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-const num = v => (v == null || v === '' || Number.isNaN(v)) ? '—'
-  : Math.round(v).toLocaleString('en-US');
-const fmtc = v => {           // 表格内紧凑显示
+const num = v => {
+  if (v == null || v === '' || Number.isNaN(Number(v))) return '—';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  // 保留实际数值：只去掉浮点尾零，不做四舍五入。
+  return n.toLocaleString('en-US', { maximumFractionDigits: 10 });
+};
+const fmtc = v => {           // 表格内显示：实际值，不四舍五入
   if (v == null || v === 0) return '';
-  const a = Math.abs(v);
-  if (a >= 100000) return (v/1000).toFixed(0) + 'k';
-  if (a >= 10000) return (v/1000).toFixed(1) + 'k';
-  return Math.round(v).toLocaleString('en-US');
+  return num(v);
 };
 const pct = (a,b) => b ? Math.round(a/b*100) : 0;
 
@@ -945,6 +947,7 @@ function filtered(){
   else if (f.only === 'nodata') rows = rows.filter(m => !m.manual && !m.has_data);
   if (f.mfr) rows = rows.filter(m => (m.mfr||'') === f.mfr);
   const sorters = {
+    gmr:  (a,b) => (a.row - b.row) || a.pn.localeCompare(b.pn),
     risk: (a,b) => (a.manual - b.manual) || (a.total - b.total) || a.pn.localeCompare(b.pn),
     gap:  (a,b) => (a.worst_gap - b.worst_gap) || (a.total - b.total),
     pn:   (a,b) => a.pn.localeCompare(b.pn),
@@ -1008,6 +1011,7 @@ function renderResults(d){
       <button class="btn line sm" id="btnEdit">${S.edit ? '退出修改' : '修改数据'}</button>
       ${d.has_overrides ? `<button class="btn line sm" id="btnBase">${S.showBase ? '切回含人工调整' : '切换到仅系统值'}</button>` : ''}
       <select id="sort" class="chip" aria-label="排序">
+        <option value="gmr"${S.filter.sort==='gmr'?' selected':''}>GMR 表顺序</option>
         <option value="risk"${S.filter.sort==='risk'?' selected':''}>缺口优先</option>
         <option value="gap"${S.filter.sort==='gap'?' selected':''}>最大缺口</option>
         <option value="week"${S.filter.sort==='week'?' selected':''}>最早缺口周</option>
@@ -1628,10 +1632,13 @@ $('#btnExport').onclick = async () => {
     const blob = await r.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'GMR_' + ((S.data && S.data.current_week) || 'export') + '.xlsx';
+    // 下载文件名由服务端给出，与上传的 GMR 表一致。
+    let dl = r.headers.get('X-Export-Name') || '';
+    try { dl = decodeURIComponent(dl); } catch(e) {}
+    a.download = dl || 'GMR.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-    toast('已开始下载', 'ok', '文件名即本周版本号');
+    toast('已开始下载', 'ok', '文件名与上传的 GMR 表一致');
   } catch(e){
     toast('导出失败', 'err', e.message, 7000);
   } finally {

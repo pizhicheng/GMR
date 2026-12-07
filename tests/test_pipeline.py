@@ -202,12 +202,14 @@ class TestCompute(Base):
                              problems=cls.bag)
         cls.by_pn = {p.material.pn: p for p in cls.result.plans}
 
-    def test_manual_group_not_computed(self):
+    def test_manual_group_intake_only(self):
+        """越南人工组现在只接管 Intake；Order/Supply 保留 GMR 原值，Stock 取本周库存。"""
         p = self.by_pn["OB-40962400-06"]
         self.assertTrue(p.manual)
-        self.assertEqual(p.stock, 0.0)
+        self.assertEqual(p.material.manual_mode, "intake_only")
+        self.assertEqual(p.stock, 999.0)
+        self.assertEqual(p.intake.get(WeekKey(2026, 47)), 100.0)
         self.assertEqual(sum(p.order.values()), 0.0)
-        self.assertEqual(sum(p.intake.values()), 0.0)
         self.assertEqual(sum(p.supply.values()), 0.0)
         self.assertFalse(p.risk, "人工组不应被算成风险物料")
 
@@ -215,6 +217,12 @@ class TestCompute(Base):
         p = self.by_pn["OB-10000000-01"]
         self.assertEqual(p.order[WeekKey(2026, 47)], 300.0)
         self.assertEqual(p.order.get(WeekKey(2026, 48), 0.0), 0.0)
+
+    def test_ok_priority_excluded_from_order(self):
+        """交货优先级 ok = 已出货，不得再计入 Order（样本行数量 999）。"""
+        p = self.by_pn["OB-10000000-01"]
+        self.assertEqual(sum(p.order.values()), 300.0)
+        self.assertTrue(any("交货优先级为 ok" in p.message for p in self.bag.items))
 
     def test_intake_uses_fcst_and_usage(self):
         self.assertEqual(self.by_pn["OB-10000000-01"].intake[WeekKey(2026, 48)], 230.0)
@@ -280,8 +288,8 @@ class TestExport(Base):
 
     def test_export_same_week_sheet(self):
         rep, out = self._export("WK47 GMR")
-        self.assertEqual(rep.written, 2)          # 人工组被跳过
-        self.assertEqual(rep.skipped_manual, 1)
+        self.assertEqual(rep.written, 3)          # intake_only 人工组也写回
+        self.assertEqual(rep.skipped_manual, 0)
         self.assertEqual(rep.sheet, "WK47 GMR")
         wb = openpyxl.load_workbook(out)
         ws = wb["WK47 GMR"]
@@ -301,16 +309,18 @@ class TestExport(Base):
         """回归：旧版写死 sheet='WK47 GMR'，换一周直接 KeyError。"""
         rep, out = self._export("WK48 GMR")
         self.assertEqual(rep.sheet, "WK48 GMR")
-        self.assertEqual(rep.written, 2)
+        self.assertEqual(rep.written, 3)
 
-    def test_manual_rows_untouched(self):
+    def test_manual_rows_intake_written(self):
         rep, out = self._export("WK47 GMR")
         wb = openpyxl.load_workbook(out)
         ws = wb["WK47 GMR"]
-        # 第三组（人工）从第 10 行开始，导出后周列必须仍为空
-        for r in range(10, 14):
-            for c in range(24, 28):
-                self.assertIsNone(ws.cell(row=r, column=c).value)
+        # 第三组（人工）从第 10 行开始：只有 Intake 与 Shortage 被程序写回，
+        # Order/Supply 仍保持模板原值（样本里为空）。
+        self.assertIsNone(ws.cell(row=10, column=24).value)   # Order
+        self.assertEqual(ws.cell(row=11, column=24).value, 100)  # Intake
+        self.assertIsNone(ws.cell(row=12, column=24).value)   # Supply
+        self.assertEqual(ws.cell(row=13, column=24).value, 899)  # Shortage
         wb.close()
 
 

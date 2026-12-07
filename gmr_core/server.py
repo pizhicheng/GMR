@@ -406,6 +406,7 @@ class AppState:
                 "intake": [p.intake.get(w, 0) for w in weeks],
                 "supply": [p.supply.get(w, 0) for w in weeks],
                 "overridden": sorted([list(x) for x in p.overridden]),
+                "calc": p.calc,
             }
             # 有调整时附带基线，供前端「仅系统值 / 含人工调整」切换
             bp = base_plans.get(m.key)

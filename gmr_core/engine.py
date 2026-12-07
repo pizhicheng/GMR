@@ -57,6 +57,8 @@ class MaterialPlan:
     warnings: List[Problem] = field(default_factory=list)
     # 被人工调整过的格子：{"order", "2026W47"} / {"stock", ""}
     overridden: set = field(default_factory=set)
+    # 各数值的计算口径说明，供界面悬停展示；由 compute() 按实际规则填充
+    calc: Dict[str, str] = field(default_factory=dict)
 
     # ---- 派生洞察（给界面用，减少人工找） ----
     @property
@@ -316,13 +318,29 @@ def compute(
                 plan.order.update(m.manual_order)
                 plan.supply.update(m.manual_supply)
                 plan.stock = float(stock.get(m.pn, 0.0) or 0.0)
+                plan.calc = {
+                    "stock": "越南人工组：取每周物料盘算的本周库存（金鼎胜库存数量），可人工调整",
+                    "order": "越南人工组：保留 GMR 表 Order 原值与人工调整，程序不覆盖；833 交货优先级 ok 不计入",
+                    "intake": (f"越南人工组：FCST 12NC {nc} 的 Unconstr Snapshot × 用量"
+                               if nc else "越南人工组：人工维护，程序不计算"),
+                    "supply": "越南人工组：保留 GMR 表 Supply 原值与人工调整，程序不覆盖；到货时间为『处理中』的行不落周并告警",
+                }
                 if mine:
                     _apply_overrides(plan, mine, weeks_set, parse_week)
                 _finalize_plan(plan, weeks, window, current_week)
+            else:
+                plan.calc = {k: "人工维护组：程序不覆盖，数值来自 GMR 表或人工调整"
+                             for k in ("stock", "order", "intake", "supply")}
             result.plans.append(plan)
             continue
 
         conv = _usage_of(m, fcst)
+        plan.calc = {
+            "stock": "取每周物料盘算的本周库存（金鼎胜库存数量），可人工调整",
+            "order": "833 订单按『要求入库交期』整体提前一周 × 用量；交货优先级 ok 的行不计入",
+            "intake": "FCST 的 Unconstr Snapshot × 用量（Base UOM to PCE），不偏移",
+            "supply": "未交货订单按『到货时间』落入对应周 × 出货数量，不偏移；『处理中』的行不落周并告警",
+        }
 
         for nc in m.id12ncs:
             rate = conv[nc]
@@ -341,6 +359,14 @@ def compute(
             if agg:
                 plan.intake = dict(agg[0])
                 plan.order = dict(agg[1])
+                ncs = agg[2] if len(agg) > 2 else []
+                where = "国内 A17" if grp.production == "domestic" else "室外 A18"
+                suffix = (f"（{len(grp.specs)} 类电源规格、{len(ncs)} 个 12NC）"
+                          if ncs else "")
+                plan.calc["order"] = (
+                    f"{where}控制器汇总{suffix}：各 12NC 的 833 订单提前一周 × 用量后求和；ok 不计入")
+                plan.calc["intake"] = (
+                    f"{where}控制器汇总{suffix}：各 12NC 的 FCST Unconstr Snapshot × 用量后求和")
                 break
 
         for w, qty in supply_by_pn.get(m.pn, {}).items():

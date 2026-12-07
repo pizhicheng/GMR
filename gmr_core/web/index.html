@@ -450,6 +450,27 @@ const fmtc = v => {           // 表格内显示：实际值，不四舍五入
 };
 const pct = (a,b) => b ? Math.round(a/b*100) : 0;
 
+// 悬停提示里的默认计算口径；后端会为特殊物料（控制器汇总/越南人工组）给出更精确的说法。
+const CALC_DEFAULT = {
+  stock:   '取每周物料盘算的本周库存（金鼎胜库存数量）',
+  fo:      'FO 缺 = 库存 − 当前周及以后的全部 Order 实单',
+  openpo:  'Open PO = 当前周至预测末周的 Supply 合计',
+  total:   'Total = (库存 + Open PO) − 窗口内(Order + Intake)',
+  shortage:'Shortage[周] = 库存 + 截至本周累计 Supply − 截至本周累计 Order(提前一周) − 截至本周累计 Intake',
+  order:   'Order = 833 订单『要求入库交期』整体提前一周 × 用量；交货优先级 ok 不计入',
+  intake:  'Intake = FCST Unconstr Snapshot × 用量，不偏移',
+  supply:  'Supply = 未交货订单按『到货时间』落入对应周 × 出货数量；『处理中』不计入并告警',
+};
+function valueTip(m, series, iso, value, ovs, old){
+  const how = (m && m.calc && m.calc[series]) || CALC_DEFAULT[series] || '';
+  const head = iso ? `${iso}：${num(value)}` : `当前值：${num(value)}`;
+  const changed = ovs && ovs.has(series + '|' + (iso || ''));
+  const adj = changed
+    ? `\n人工调整：${num(old)} → ${num(value)}（原因见『问题 / 记录』）`
+    : '';
+  return `${head}\n计算方式：${how}${adj}`;
+}
+
 function toast(msg, kind, hint, ms){
   const el = document.createElement('div');
   el.className = 'toast ' + (kind || '');
@@ -967,18 +988,25 @@ function renderResults(d){
 
   const kpis = [
     {t:'风险物料', v: riskN + ' 组', s:`共 ${st.materials||0} 组，其中人工 ${manualN} 组`,
-     cls: riskN ? 'neg' : 'pos'},
+     cls: riskN ? 'neg' : 'pos',
+     tip:'风险物料 = 非人工组中 Total < 0 或最深周缺口 < 0 的物料组数'},
     {t:'最大缺口（Total）', v: num(st.worst_gap||0), s: worstName(d),
-     cls: (st.worst_gap||0) < 0 ? 'neg' : 'pos'},
+     cls: (st.worst_gap||0) < 0 ? 'neg' : 'pos',
+     tip:'最大缺口 = 所有非人工物料 Total 的最小值；Total = (库存 + Open PO) − 窗口内(Order + Intake)'},
     {t:'缺口合计', v: num(st.gap_total||0), s:'所有物料 Total 负值求和',
-     cls: (st.gap_total||0) < 0 ? 'neg' : ''},
+     cls: (st.gap_total||0) < 0 ? 'neg' : '',
+     tip:'缺口合计 = 所有非人工物料 Total 中负值之和（正值不计入）'},
     {t:'数据问题', v: String((d.problems||[]).length), s: badN ? `${badN} 条需处理` : '全部通过',
-     cls: badN ? 'neg' : 'pos'},
+     cls: badN ? 'neg' : 'pos',
+     tip:'数据问题 = 导入校验与计算产生的 block / warn / info 条数之和'},
     ...(d.has_overrides ? [{t:'人工调整', v: (d.override_count||0) + ' 处',
       s: S.showBase ? '当前显示：仅系统值' : '当前显示：含人工调整',
-      cls: S.showBase ? '' : 'neg'}] : []),
-    {t:'当前周', v: d.current_label || '—', s:`预测到 ${d.forecast_end || '—'}`},
-    {t:'计算耗时', v: (d.elapsed_ms||0) + ' ms', s:`${(d.weeks||[]).length} 周 × ${rows.length} 组`},
+      cls: S.showBase ? '' : 'neg',
+      tip:'人工调整 = 叠加在系统计算值上的修改次数；原始数据不覆盖，可撤销'}] : []),
+    {t:'当前周', v: d.current_label || '—', s:`预测到 ${d.forecast_end || '—'}`,
+     tip:'当前周决定缺口计算窗口：当前周 → FCST 最后一周；可在顶部切换'},
+    {t:'计算耗时', v: (d.elapsed_ms||0) + ' ms', s:`${(d.weeks||[]).length} 周 × ${rows.length} 组`,
+     tip:'计算耗时 = 本次导入解析 + 计算 + 序列化的总时间'},
   ];
 
   $('#screen').innerHTML = `
@@ -992,7 +1020,7 @@ function renderResults(d){
       双击/直接点展开明细里的数量即可改，改完点底部「提交修改」并填写原因；
       系统原始数据不会被覆盖，随时可以撤销。</div></div>` : ''}
     <div class="kpis">${kpis.map(k =>
-      `<div class="kpi ${k.cls||''}"><div class="t">${esc(k.t)}</div>
+      `<div class="kpi ${k.cls||''}" title="${esc(k.tip||'')}"><div class="t">${esc(k.t)}</div>
         <div class="v">${esc(k.v)}</div><div class="s">${esc(k.s||'')}</div></div>`).join('')}
     </div>
   </div>
@@ -1093,9 +1121,10 @@ function buildTable(d, rows){
     const stockBase = m.base ? m.base.stock : m.stock;
     const stockCell = (editing && !m.manual)
       ? cellInput(m, 'stock', '', m.stock, stockBase)
-      : `<span title="${num(m.stock)}">${fmtc(m.stock) || '<span class="zero">0</span>'}</span>`;
-    const stockAttr = (stockOv && !editing) ? 'class="ovcell" title="人工调整过：点『问题/记录』查看原因"' : '';
-    const stockTitle = editing ? '' : `title="${num(m.stock)}"`;
+      : `<span>${fmtc(m.stock) || '<span class="zero">0</span>'}</span>`;
+    const stockAttr = (stockOv && !editing) ? 'class="ovcell"' : '';
+    const stockTitle = editing ? ''
+      : `title="${esc(valueTip(m, 'stock', '', m.stock, ovs, stockBase))}"`;
 
     let h = `<tr class="mat ${m.manual?'manualrow':''} ${editing?'editing':''}"
         tabindex="0" data-key="${esc(m.key)}" aria-expanded="${open}">
@@ -1107,12 +1136,13 @@ function buildTable(d, rows){
       <td>${m.usage ? esc(String(m.usage)) : '—'}</td>
       <td ${stockAttr} ${stockTitle} style="text-align:right">${stockCell}</td>
       <td style="font-weight:${m.fo<0?600:400};color:${m.fo<0?'var(--red)':'inherit'}"
-          title="${num(m.fo)}">${fmtc(m.fo) || '<span class="zero">0</span>'}</td>
-      <td title="${num(m.openpo)}">${fmtc(m.openpo) || '<span class="zero">0</span>'}</td>
-      <td title="${num(m.total)}" style="${heat(m.total, scale)}font-weight:600">
+          title="${esc(valueTip(m, 'fo', '', m.fo, ovs))}">${fmtc(m.fo) || '<span class="zero">0</span>'}</td>
+      <td title="${esc(valueTip(m, 'openpo', '', m.openpo, ovs))}">${fmtc(m.openpo) || '<span class="zero">0</span>'}</td>
+      <td title="${esc(valueTip(m, 'total', '', m.total, ovs))}" style="${heat(m.total, scale)}font-weight:600">
           ${fmtc(m.total) || '<span class="zero">0</span>'}</td>
       ${weeks.map((h,i) => `<td class="${h.past?'pastcol':''} ${h.current?'curcol':''}"
-          style="${heat(m.shortage[i], scale)}" title="${esc(h.iso)}：${num(m.shortage[i])}">
+          style="${heat(m.shortage[i], scale)}"
+          title="${esc(valueTip(m, 'shortage', h.iso, m.shortage[i], ovs))}">
           ${fmtc(m.shortage[i])}</td>`).join('')}
     </tr>`;
 
@@ -1140,9 +1170,7 @@ function buildTable(d, rows){
             (ov && !editing) ? 'ovcell' : '',
           ].join(' ');
           const style = isGap ? heat(arr[i], scale) : '';
-          const title = ov && !editing
-            ? '人工调整过（原值 ' + num(old) + '）'
-            : `${h.iso}：${num(arr[i])}`;
+          const title = valueTip(m, series, h.iso, arr[i], ovs, old);
           return `<td class="${cls}" style="${style}" title="${esc(title)}">${inner}</td>`;
         }).join('')}
       </tr>`;

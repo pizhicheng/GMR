@@ -69,6 +69,8 @@ class TestControllerAggregation(unittest.TestCase):
         domestic = by_key["domestic"][-1]
         self.assertEqual(domestic.intake[W47], 300.0)
         self.assertEqual(domestic.order[W47], 30.0)
+        self.assertIn("控制器汇总", domestic.calc["order"])
+        self.assertIn("控制器汇总", domestic.calc["intake"])
 
         vietnam = by_key["vietnam"][0]
         self.assertTrue(vietnam.manual)
@@ -76,6 +78,8 @@ class TestControllerAggregation(unittest.TestCase):
         self.assertEqual(vietnam.order.get(W47, 0.0), 0.0)
         self.assertEqual(vietnam.stock, 500.0)
         self.assertEqual(vietnam.shortage[W47], 400.0)
+        self.assertIn("929004610401", vietnam.calc["intake"])
+        self.assertIn("保留 GMR 表 Order 原值", vietnam.calc["order"])
 
 
 if __name__ == "__main__":

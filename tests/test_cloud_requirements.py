@@ -3,7 +3,9 @@
 import unittest
 
 from gmr_core.engine import compute
-from gmr_core.ingest import FcstBook, Material, OrderLine, KF_UNCONSTR
+from gmr_core.ingest import (FcstBook, Material, OrderLine, UndeliveredLine,
+                              KF_UNCONSTR)
+from gmr_core.problems import ProblemBag
 from gmr_core.rules import match_manual_rule
 from gmr_core.week import WeekKey
 
@@ -96,6 +98,57 @@ class TestControllerAggregation(unittest.TestCase):
         self.assertIn("库存 500", gap_src)
         self.assertIn("累计 Intake 100", gap_src)
         self.assertIn("400", gap_src)
+
+
+class TestSupplyEarlyArrival(unittest.TestCase):
+    """未交货订单里到货时间早于 FCST 窗口时，仍按真实周落 Supply。
+
+    真实数据：OB-41362411-03 / OB-409624R5-04 的到货是 2026-02（WK2608/09），
+    而 FCST 窗口从 WK2641 开始。旧逻辑把这两行静默丢掉，Supply 消失/残缺。
+    """
+
+    def test_early_eta_enters_window_and_lands_in_real_week(self):
+        w41, w49 = WeekKey(2026, 41), WeekKey(2026, 49)
+        w08, w09 = WeekKey(2026, 8), WeekKey(2026, 9)
+        materials = [mat("OB-41362411-03", "1", "IP44欧规30WCE", ["929004610401"])]
+        fcst = FcstBook(data={"929004610401": {KF_UNCONSTR: {w41: 100.0}}},
+                        usage={"929004610401": 1.0}, weeks=[w41, w49])
+        undelivered = [
+            UndeliveredLine(pn="OB-41362411-03", id12nc="", qty=1500.0, eta_week=w09,
+                            eta_raw="2026-02-25", so_no="S1", po="P1"),
+            UndeliveredLine(pn="OB-41362411-03", id12nc="", qty=2100.0, eta_week=None,
+                            eta_raw="处理中", so_no="S2", po="P2"),
+        ]
+        bag = ProblemBag()
+        result = compute(materials, fcst, [], undelivered, {}, [w41, w49], w49,
+                         problems=bag)
+
+        self.assertEqual(result.weeks[0], w09)
+        plan = result.plans[0]
+        self.assertEqual(plan.supply.get(w09), 1500.0)
+        self.assertEqual(plan.supply.get(w08, 0.0), 0.0)
+        # 处理中仍然不落周，且保留告警。
+        self.assertNotIn(w41, plan.supply)
+        msgs = " ".join(x.message for x in bag.items)
+        self.assertIn("没有可用到货日期", msgs)
+        self.assertIn("WK2609", msgs)
+        # 悬停源数据能看到早期到货明细。
+        self.assertIn("数量 1500", " ".join(plan.source["supply"][w09.iso()]))
+
+    def test_early_eta_does_not_change_order_or_intake(self):
+        w41, w49 = WeekKey(2026, 41), WeekKey(2026, 49)
+        w08 = WeekKey(2026, 8)
+        materials = [mat("OB-10000000-01", "1", "测试", ["929004610401"])]
+        fcst = FcstBook(data={"929004610401": {KF_UNCONSTR: {w41: 100.0}}},
+                        usage={"929004610401": 1.0}, weeks=[w41, w49])
+        undelivered = [UndeliveredLine(pn="OB-10000000-01", id12nc="", qty=2100.0,
+                                        eta_week=w08, eta_raw="2026-02-20")]
+        result = compute(materials, fcst, [], undelivered, {}, [w41, w49], w41)
+        plan = result.plans[0]
+        self.assertEqual(plan.intake[w41], 100.0)
+        self.assertEqual(plan.supply[w08], 2100.0)
+        # 早期到货进入累计缺口：从 WK2608 起累计 Supply。
+        self.assertEqual(plan.shortage[w41], 2000.0)  # 2100 到货 - 100 Intake
 
 
 if __name__ == "__main__":

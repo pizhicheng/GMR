@@ -362,9 +362,20 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                 ("order", plan.order), ("intake", plan.intake),
                 ("supply", plan.supply), ("shortage", plan.shortage),
             )
+            # 计算窗口内的每一周都要重写：本周没有值的周必须把模板里上周残留的
+            # 手工值/旧公式清掉，否则导出会混入「页面没有、表里却有」的旧数据。
+            # 窗口外的历史周保留原值；越南人工组的 Order/Supply 由业务手工维护，
+            # 本周没有值也不能清空（它们的来源就是 GMR 表原值）。
+            manual_series = set()
+            if plan.manual and getattr(plan.material, "manual_mode", "") == "intake_only":
+                manual_series = {"order", "supply"}
+            calc_weeks = [w for w in result.weeks if w in cols]
             for offset, (series_name, series) in enumerate(series_pairs):
                 rr = r + offset
-                for w, qty in series.items():
+                targets = (list(series) if series_name in manual_series
+                           else calc_weeks)
+                for w in targets:
+                    qty = series.get(w, 0.0)
                     c = cols.get(w)
                     if not c:
                         continue

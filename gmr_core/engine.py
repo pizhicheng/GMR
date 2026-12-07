@@ -407,6 +407,26 @@ def compute(
 
     orders = list(orders)
     undelivered = list(undelivered)
+
+    # 未交货订单里可能有早于 FCST 窗口的有效到货（例如推迟订单仍写着
+    # 2026-02 的到货时间）。GMR 模板本身含这些历史周列（WK2608/WK2609），
+    # 按「到货时间不偏移」口径必须按真实周落 Supply；只因 FCST 窗口从更晚的
+    # 周开始就静默丢弃，会让这批物料的 Supply 消失或残缺。
+    # 这里把有到货数据的早期周并入窗口 —— 833/FCST 都没有更早的数据，
+    # 因此不会影响 Order / Intake；只让 Supply 落到它该落的周。
+    old_start = weeks[0]
+    early_rows = [u for u in undelivered
+                  if u.eta_week is not None and u.eta_week < old_start]
+    if early_rows:
+        early_weeks = sorted({u.eta_week for u in early_rows})
+        weeks = sorted(set(weeks) | set(early_weeks))
+        bag.add("info", "未交货订单",
+                f"{len(early_rows)} 行到货时间早于预测窗口起点 {old_start.gmr()}，"
+                f"已按真实周 {','.join(w.gmr() for w in early_weeks)} 落 Supply"
+                f"（合计 {sum(u.qty for u in early_rows):g} 件）",
+                hint="GMR 模板含这些历史周列，按『到货时间不偏移』口径落真实周；"
+                     "若实际已到货，请核对库存表以免重复计入")
+
     manual_keys = set(MANUAL_GROUPS)
 
     # ---- Order / Intake 按 12NC 预聚合 ----

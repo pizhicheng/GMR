@@ -348,6 +348,35 @@ class TestExport(Base):
         self.assertTrue(wb.calculation.forceFullCalc)
         wb.close()
 
+    def test_export_clears_stale_values_in_calculation_window(self):
+        """回归：模板里本周无计算值的周残留上周手工值时，导出必须清空。
+
+        真实事故：OB-41362411-03 的 Supply 在 GMR 模板里 WK2652=1200、
+        WK2701=1200，而本周只算出 WK2708=1500；旧导出只写有值的周，
+        旧值原样留下，导致导出与页面不一致。
+        """
+        template = os.path.join(self.tmp, "tpl_stale.xlsx")
+        shutil.copyfile(self.paths["gmr"], template)
+        wb = openpyxl.load_workbook(template)
+        ws = wb.active
+        ws.title = "WK47 GMR"
+        # 第 4 行 = Supply：本周只有 col 25(WK2648)=250；给 col 26 塞上周旧值。
+        stale_cell = ws.cell(row=4, column=26)
+        stale_cell.value = 9999
+        # 窗口外历史周（本样本没有）不在测试范围。
+        wb.save(template)
+        wb.close()
+        out = os.path.join(self.tmp, "out_stale.xlsx")
+        export_gmr(self.result, template, out)
+        wb = openpyxl.load_workbook(out)
+        ws = wb["WK47 GMR"]
+        self.assertEqual(ws.cell(row=4, column=25).value, 250)
+        self.assertIsNone(ws.cell(row=4, column=26).value,
+                          "本周无计算的周必须清空模板旧值")
+        # 渠道不同：人工组的 Order/Supply 保留模板手工值，不受清理影响。
+        self.assertIsNone(ws.cell(row=12, column=24).value)
+        wb.close()
+
     def test_export_other_week_sheet_does_not_crash(self):
         """回归：旧版写死 sheet='WK47 GMR'，换一周直接 KeyError。"""
         rep, out = self._export("WK48 GMR")

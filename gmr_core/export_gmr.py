@@ -2,9 +2,11 @@
 
 策略（格式保真 + 数值与看板一致）：
     1. 复制上一周的 GMR 表作为模板（列宽、颜色、四行结构、格式全部保留）；
-    2. 模板里是公式的格子仍然写成公式，但按本周页面口径重写，而不是沿用旧手工式；
-       旧模板里的 Order 常是 `=960+1440-2400` 这类上周手敲算术式，原样保留会让
-       Excel 重算回旧值，导致导出与页面不一致；
+    2. 模板里是公式的格子仍然写成公式，但按本周页面口径重写，且只引用单元格/列：
+       - 控制器行（国内 A17/A18）沿用模板写法，按当前周列引用同周电源行，
+         如 `=CT10+CT14+CT38+...`；
+       - 其余物料行把本次命中的分项写入隐藏「GMR源数据」表，公式用 SUMIFS 引用该表；
+       不再出现 `=960+1440-2400` 或 `=SUM(9280.0,7880.0)` 这种把结果数字写进公式的做法；
     3. Shortage / FO / Open PO / Total 的公式改为引用本周写入的数据和当前窗口；
     4. 普通数值格直接写回 Order / Intake / Supply / Shortage，不四舍五入；
     5. 人工组（越南版）的非 intake_only 行不覆盖 —— 那是业务手工填的。
@@ -15,15 +17,17 @@ v1.1 修正：sheet 名、四个汇总列、周列、P/N 列、行标签列全�
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 import openpyxl
 from openpyxl.utils import get_column_letter
 
 from .engine import GmrResult
 from .normalize import norm_12nc, norm_text, split_pns
+from .rules import CONTROLLER_GROUPS
 from .week import WeekKey, parse_week
 
 __all__ = ["ExportReport", "export_gmr", "pick_gmr_sheet"]
@@ -44,22 +48,33 @@ def _num(v) -> str:
         return str(v)
 
 
-def _expr_from_terms(terms, qty) -> str:
-    """把页面实际命中的分项写成 Excel 公式体（不含 leading '='）。
+_CELL_RE = re.compile(r"\$?([A-Z]{1,3})\$?(\d+)")
 
-    模板里原来的 Order/Intake/Supply 公式多是上周手工敲进去的算术式
-    （如 `=960+1440-2400`），直接保留会让 Excel 重算回旧值。
-    这里用本次页面计算真实命中的分项重写，保证「看起来是公式」且数值一致。
+
+def _rows_from_formula(formula) -> Set[int]:
+    """从模板公式里抽出被引用的行号，如 `=CI10+CI14+...` → {10, 14}。
+
+    控制器行（A17/A18）在真实 GMR 里就是这种「把若干个电源行的同一周相加」
+    的写法。导出时沿用这些行号、只换成本周列字母，公式才是业务看得懂的
+    「哪些列相加」，而不是把结果数字写死在公式里。
     """
-    vals = [float(x) for x in (terms or []) if x]
-    if not vals:
-        return "0" if not qty else _num(qty)
-    if len(vals) == 1:
-        return _num(vals[0])
-    # 分项太多时 Excel 公式会过长且难读，退回写最终结果
-    if len(vals) > 60 or sum(len(_num(x)) for x in vals) > 5000:
-        return _num(qty)
-    return "SUM(" + ",".join(_num(x) for x in vals) + ")"
+    if not isinstance(formula, str):
+        return set()
+    return {int(m.group(2)) for m in _CELL_RE.finditer(formula)}
+
+
+def _cross_ref_formula(col: int, source_rows: Set[int]) -> str:
+    """按当前周列重建控制器汇总公式：=CQ10+CQ14+...。"""
+    letter = get_column_letter(col)
+    return "=" + "+".join(f"{letter}{r}" for r in sorted(source_rows))
+
+
+def _sumifs_formula(key: str, week: str, series: str) -> str:
+    """普通物料行：引用隐藏明细表的列求和，公式里不出现结果数字。"""
+    k = str(key).replace('"', '""')
+    sheet = "'GMR源数据'"
+    return (f"=SUMIFS({sheet}!$F:$F,{sheet}!$A:$A,\"{k}\","
+            f"{sheet}!$B:$B,\"{week}\",{sheet}!$C:$C,\"{series}\")")
 
 
 def _shifted_formula(row: int, stock_col: Optional[int],
@@ -107,6 +122,7 @@ class ExportReport:
     missing_weeks: int = 0
     formulas_preserved: int = 0
     formulas_rewritten: int = 0
+    detail_rows: int = 0
     problems: List[str] = field(default_factory=list)
 
     def __iter__(self):          # 兼容旧调用：for msg in report
@@ -118,6 +134,7 @@ class ExportReport:
                 "missing_weeks": self.missing_weeks,
                 "formulas_preserved": self.formulas_preserved,
                 "formulas_rewritten": self.formulas_rewritten,
+                "detail_rows": self.detail_rows,
                 "problems": self.problems}
 
 
@@ -278,6 +295,31 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
             ph = norm_12nc(ws.cell(row=r, column=ph_col).value)
             row_index.setdefault(f"{pn}|{ph}", []).append(r)
 
+        # 控制器行（国内 A17/A18）沿用模板的「同周电源行相加」写法。
+        # 从模板公式里抽出被引用的行号，导出时只换成本周列字母，
+        # 例如 =CI10+CI14+... → =CT10+CT14+...
+        controller_pns = {g.pn.upper() for g in CONTROLLER_GROUPS}
+        controller_sources: Dict[int, Set[int]] = {}
+        for r in sorted({x for rows in row_index.values() for x in rows}):
+            pn = norm_text(ws.cell(row=r, column=pn_col).value)
+            if pn.upper() not in controller_pns:
+                continue
+            refs: Set[int] = set()
+            for c in cols.values():
+                refs |= _rows_from_formula(ws.cell(row=r, column=c).value)
+            if refs:
+                controller_sources[r] = refs
+
+        # 隐藏明细表：普通物料行的公式引用这里的列求和，
+        # 公式里不再出现「480+960」这类结果数字。
+        detail_name = "GMR源数据"
+        if detail_name in wb.sheetnames:
+            del wb[detail_name]
+        detail = wb.create_sheet(detail_name)
+        detail.sheet_state = "hidden"
+        detail.append(["物料key", "周", "指标", "来源", "分项值", "贡献值"])
+        detail_rows: List[list] = []
+
         for plan in result.plans:
             base_key = plan.material.template_key or plan.material.key
             candidates = row_index.get(base_key) or []
@@ -306,6 +348,16 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                 continue
 
             terms = getattr(plan, "terms", {}) or {}
+            source_labels = {"order": "833 订单分项", "intake": "FCST 分项",
+                             "supply": "未交货到货分项"}
+            for series_name in ("order", "intake", "supply"):
+                for w, parts in terms.get(series_name, {}).items():
+                    for term in parts or []:
+                        detail_rows.append([
+                            plan.material.key, w.gmr(), series_name,
+                            source_labels[series_name], float(term), float(term),
+                        ])
+
             series_pairs = (
                 ("order", plan.order), ("intake", plan.intake),
                 ("supply", plan.supply), ("shortage", plan.shortage),
@@ -324,13 +376,18 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                         rep.diffs += 1
                     if _is_formula(old):
                         # 模板公式多为上周手工敲进去的算术式，原样保留会让 Excel
-                        # 重算回旧值，和页面不一致。按本次页面口径重写成公式。
+                        # 重算回旧值，和页面不一致。按本次页面口径重写成公式，
+                        # 且公式只引用单元格/列，不写结果数字。
                         if series_name == "shortage" and c >= start_col:
                             cell.value = _shifted_formula(
                                 r, summary.get("stock"), start_col, c)
+                        elif (series_name == "order" and r in controller_sources
+                              and plan.material.production != "vietnam"):
+                            cell.value = _cross_ref_formula(
+                                c, controller_sources[r])
                         else:
-                            parts = terms.get(series_name, {}).get(w)
-                            cell.value = "=" + _expr_from_terms(parts, qty)
+                            cell.value = _sumifs_formula(
+                                plan.material.key, w.gmr(), series_name)
                         rep.formulas_rewritten += 1
                     else:
                         # 保留实际计算值，不四舍五入；0 写空保持 template 观感。
@@ -354,6 +411,10 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
                 cell.value = float(val)
             rep.written += 1
 
+        for row in detail_rows:
+            detail.append(row)
+        rep.detail_rows = len(detail_rows)
+
         # 让 Excel 打开导出文件时按保留下来的公式重新计算全部单元格。
         try:
             wb.calculation.fullCalcOnLoad = True
@@ -367,7 +428,8 @@ def export_gmr(result: GmrResult, template_path: str, out_path: str,
 
     rep.problems.append(
         f"已写入 {rep.written} 组物料，跳过人工组 {rep.skipped_manual} 组，"
-        f"按页面口径重写公式 {rep.formulas_rewritten} 格，"
+        f"按页面口径重写公式 {rep.formulas_rewritten} 格"
+        f"（控制器行引用同周电源行，其余引用隐藏明细表 {rep.detail_rows} 行），"
         f"保留无关公式 {rep.formulas_preserved} 格，"
         f"与模板原值不同的格数 {rep.diffs}（自动值与人工维护值有差异属预期，需人工确认）")
     return rep

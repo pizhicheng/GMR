@@ -332,13 +332,18 @@ class TestExport(Base):
             (2, 20): "=$S2-SUM(X2:AA2)",                       # FO
             (2, 21): "=SUM(X4:AA4)",                            # Open PO
             (2, 22): "=(S2+$U2)-SUM(X2:AA2)-SUM(X3:AA3)",      # Total
-            (2, 24): "=300.0",                                  # 页面 Order 值
+            (2, 24): ("=SUMIFS('GMR源数据'!$F:$F,'GMR源数据'!$A:$A,"
+                      "\"OB-10000000-01|442296444801\",'GMR源数据'!$B:$B,"
+                      "\"WK2647\",'GMR源数据'!$C:$C,\"order\")"),  # 引用明细列
             (5, 24): "=$S2+SUM($X4:X4)-SUM($X2:X2)-SUM($X3:X3)",  # Shortage 同周起算
         }
         wb = openpyxl.load_workbook(out)
         ws = wb["WK47 GMR"]
         for (r, c), f in expected.items():
             self.assertEqual(ws.cell(row=r, column=c).value, f)
+        self.assertIn("GMR源数据", wb.sheetnames)
+        self.assertEqual(wb["GMR源数据"].sheet_state, "hidden")
+        self.assertGreaterEqual(rep.detail_rows, 1)
         self.assertTrue(wb.calculation.fullCalcOnLoad)
         self.assertTrue(wb.calculation.forceFullCalc)
         wb.close()

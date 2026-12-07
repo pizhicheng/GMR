@@ -29,7 +29,7 @@ class ManualRule:
 
     mode:
       full        —— 整组不计算（旧行为）
-      intake_only —— Intake 自动，Order/Supply 手工保留，Stock 取本周库存
+      intake_only —— Intake 自动，Order/Supply/Stock 手工保留，程序不覆盖
     """
     pn: str = ""
     ph_12nc: str = ""

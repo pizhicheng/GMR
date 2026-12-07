@@ -130,7 +130,7 @@ python -m unittest discover -s tests                           # 跑测试
 | 缺口 | 库存 + 累计 Supply − 累计 Order − 累计 Intake |
 | 窗口 | 当前周 → FCST 末尾周（滚动） |
 | 用量 | 按 12NC 取 FCST `Base UOM to PCE`（延展包 1 / 带线连接器 4 / I·L 型 4 / 卡扣 10 / 螺丝 10） |
-| 人工组 | 越南版两组（`OB-40962400-06\|442296444861`、`YYDF-000000-000A17\|442296664301`，Description 含 Vietnam/越南）只自动算 Intake（FCST 12NC `929004610401`），Order/Supply 保留 GMR 原值与人工调整，Stock 取本周库存 |
+| 人工组 | 越南版两组（`OB-40962400-06\|442296444861`、`YYDF-000000-000A17\|442296664301`，Description 含 Vietnam/越南）只自动算 Intake（FCST 12NC `929004610401`），Order/Supply/Stock 保留 GMR 手工值与人工调整，程序不覆盖 |
 | 物料主键 | `P/N + PH-12NC`（P/N 有重复，不能只用 P/N）；A17 国内/越南 PH-12NC 相同，按 Description 区分 |
 | 控制器汇总 | 国内 A17 / 室外 A18 的 Intake、Order 按 `config/rules.yaml` 配置的电源规格组汇总 |
 | 833 已出货 | 交货优先级为 `ok` 的订单不计入 Order（库存表已是本周最新库存，避免重复扣减） |

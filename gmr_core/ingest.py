@@ -245,6 +245,7 @@ class Material:
     intake_from_12nc: str = ""
     manual_order: Dict[WeekKey, float] = field(default_factory=dict)
     manual_supply: Dict[WeekKey, float] = field(default_factory=dict)
+    manual_stock: Optional[float] = None    # intake_only 人工组：GMR 表手工填写的 Stock
 
 
 @dataclass
@@ -305,6 +306,7 @@ _GMR_FIELDS = {
     "MOQ": ("MOQ",),
     "MPQ": ("MPQ",),
     "L/T": ("L/T", "LT", "LEAD TIME"),
+    "Stock": ("Stock", "库存"),
 }
 _GMR_REQUIRED = ("P/N",)
 
@@ -411,6 +413,7 @@ def load_gmr_master(path: str, sheet: Optional[str] = None,
 
         manual_order: Dict[WeekKey, float] = {}
         manual_supply: Dict[WeekKey, float] = {}
+        manual_stock: Optional[float] = None
         if rule and rule.mode == "intake_only":
             for offset, series in ((0, manual_order), (2, manual_supply)):
                 rr = r + offset
@@ -422,6 +425,17 @@ def load_gmr_master(path: str, sheet: Optional[str] = None,
                     q = to_number(_get(rows[rr], j))
                     if q is not None:
                         series[w] = float(q)
+            # 越南人工组的 Stock 也手工填写：取 GMR 表同一行的 Stock 汇总列，
+            # 不再用每周物料盘算覆盖。空值按 0 处理并提示。
+            sc = idx.get("Stock")
+            if sc is not None:
+                q = to_number(_get(row, sc))
+                if q is not None:
+                    manual_stock = float(q)
+            if manual_stock is None:
+                bag.add("warn", name, f"{pn or ph} 的 Stock 未手工填写，按 0 计算",
+                        sheet=title, row=r + 1, column="Stock",
+                        hint="越南人工组的 Stock 由 GMR 表手工维护，程序不会用每周物料盘算覆盖")
 
         m = Material(
             key=key, pn=pn, pn_aliases=pns[1:], ph_12nc=ph,
@@ -442,6 +456,7 @@ def load_gmr_master(path: str, sheet: Optional[str] = None,
             intake_from_12nc=rule.intake_from_12nc if rule else "",
             manual_order=manual_order,
             manual_supply=manual_supply,
+            manual_stock=manual_stock,
         )
         if not m.pn:
             m.needs_review = True

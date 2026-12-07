@@ -11,13 +11,13 @@ W47 = WeekKey(2026, 47)
 W48 = WeekKey(2026, 48)
 
 
-def mat(pn, ph, spec, ncs, production="domestic"):
+def mat(pn, ph, spec, ncs, production="domestic", manual_stock=None):
     return Material(
         key=f"{pn}|{ph}", pn=pn, pn_aliases=[], ph_12nc=ph,
         spec=spec, mtype="", manufacturer="", mpn="",
         moq=None, mpq=None, lt_weeks=None, usage=1.0,
         id12ncs=list(ncs), production=production,
-        template_key=f"{pn}|{ph}",
+        template_key=f"{pn}|{ph}", manual_stock=manual_stock,
     )
 
 
@@ -42,7 +42,7 @@ class TestControllerAggregation(unittest.TestCase):
             mat("OB-TEST-60W", "2", "IP20欧规60WCE", ["929004610402"]),
             mat("YYDF-000000-000A17", "442296664301", "ZOYO控制器（单路）", []),
             mat("YYDF-000000-000A17", "442296664301",
-                "ZOYO控制器（Vietnam）", [], "vietnam"),
+                "ZOYO控制器（Vietnam）", [], "vietnam", manual_stock=500.0),
         ]
         fcst = FcstBook(
             data={
@@ -80,6 +80,7 @@ class TestControllerAggregation(unittest.TestCase):
         self.assertEqual(vietnam.shortage[W47], 400.0)
         self.assertIn("929004610401", vietnam.calc["intake"])
         self.assertIn("保留 GMR 表 Order 原值", vietnam.calc["order"])
+        self.assertIn("手工填写", vietnam.calc["stock"])
 
 
 if __name__ == "__main__":

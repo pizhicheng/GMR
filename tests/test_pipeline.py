@@ -203,7 +203,7 @@ class TestCompute(Base):
         cls.by_pn = {p.material.pn: p for p in cls.result.plans}
 
     def test_manual_group_intake_only(self):
-        """越南人工组现在只接管 Intake；Order/Supply 保留 GMR 原值，Stock 取本周库存。"""
+        """越南人工组只接管 Intake；Order/Supply/Stock 保留 GMR 手工值。"""
         p = self.by_pn["OB-40962400-06"]
         self.assertTrue(p.manual)
         self.assertEqual(p.material.manual_mode, "intake_only")

@@ -1742,7 +1742,7 @@ function helpHtml(){
       <tr><td>Order</td><td>833 订单表「要求入库交期 + 数量」× 用量</td><td>整体提前一周</td></tr>
       <tr><td>Intake</td><td>FCST「Unconstr Snapshot」× 用量</td><td>不偏移</td></tr>
       <tr><td>Supply</td><td>未交货订单「到货时间 + 出货数量」</td><td>不偏移</td></tr>
-      <tr><td>Stock</td><td>每周物料盘算「金鼎胜库存数量」</td><td>每周快照</td></tr>
+      <tr><td>Stock</td><td>每周物料盘算「金鼎胜库存数量」；越南人工组取 GMR 表手工填写值，程序不覆盖</td><td>每周快照</td></tr>
       <tr><td>Shortage</td><td colspan="2">库存 + 累计 Supply − 累计 Order − 累计 Intake</td></tr>
       </table>
       <div class="hint">用量按 12NC 取 FCST 的 Base UOM to PCE；没有则用 GMR 的 Total Usage。</div>

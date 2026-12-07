@@ -309,7 +309,7 @@ def compute(
             manual_count += 1
             if rule and rule.mode == "intake_only":
                 partial_count += 1
-                # 只接管 Intake；Order/Supply 保留 GMR 原值 + 人工调整，Stock 取本周库存。
+                # 只接管 Intake；Order/Supply/Stock 保留 GMR 手工值 + 人工调整。
                 nc = rule.intake_from_12nc
                 if nc:
                     rate = _rate_for(nc, m, fcst)
@@ -317,9 +317,10 @@ def compute(
                         plan.intake[w] = qty * rate
                 plan.order.update(m.manual_order)
                 plan.supply.update(m.manual_supply)
-                plan.stock = float(stock.get(m.pn, 0.0) or 0.0)
+                manual_stock = getattr(m, "manual_stock", None)
+                plan.stock = float(manual_stock) if manual_stock is not None else 0.0
                 plan.calc = {
-                    "stock": "越南人工组：取每周物料盘算的本周库存（金鼎胜库存数量），可人工调整",
+                    "stock": "越南人工组：Stock 手工填写（GMR 表 Stock 列），程序不覆盖，可人工调整",
                     "order": "越南人工组：保留 GMR 表 Order 原值与人工调整，程序不覆盖；833 交货优先级 ok 不计入",
                     "intake": (f"越南人工组：FCST 12NC {nc} 的 Unconstr Snapshot × 用量"
                                if nc else "越南人工组：人工维护，程序不计算"),
@@ -382,8 +383,8 @@ def compute(
 
     if partial_count:
         bag.add("info", "计算",
-                f"{partial_count} 组人工物料的 Intake 已由 FCST 自动计算，Order/Supply 保留原值",
-                hint="客户确认：越南组只接管 Intake；Order/Supply 程序不覆盖，Stock 取本周库存")
+                f"{partial_count} 组人工物料的 Intake 已由 FCST 自动计算，Order/Supply/Stock 保留手工值",
+                hint="客户确认：越南组只接管 Intake；Order/Supply/Stock 程序不覆盖")
     if manual_count - partial_count:
         bag.add("info", "计算",
                 f"{manual_count - partial_count} 组越南人工维护物料未自动计算（界面会标『人工』）",

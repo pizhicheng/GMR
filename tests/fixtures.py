@@ -30,6 +30,9 @@ MATERIALS = [
      ["929004610404"]),
 ]
 
+# 越南人工组的 Stock 由 GMR 表手工填写，程序不再用每周物料盘算覆盖。
+MANUAL_STOCK = {"OB-40962400-06": 999.0}
+
 
 def _gmr(out_dir: str, sheet: str = "WK47 GMR") -> str:
     wb = openpyxl.Workbook()
@@ -62,6 +65,8 @@ def _gmr(out_dir: str, sheet: str = "WK47 GMR") -> str:
                 ws.cell(row=r, column=13, value=100)
                 ws.cell(row=r, column=14, value=1)
                 ws.cell(row=r, column=15, value=4)
+                if pn in MANUAL_STOCK:
+                    ws.cell(row=r, column=19, value=MANUAL_STOCK[pn])
         row += 4
     path = os.path.join(out_dir, "KingUnion GMR WK2647.xlsx")
     wb.save(path)
